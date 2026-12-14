@@ -163,3 +163,32 @@ def test_a_feedback_event_carries_the_id_of_the_request_that_wrote_it(segmenter,
     client.post(f"/api/analyze/{key}/review", json={"threshold": 0.4}, headers={"X-Request-ID": "review-77"})
     [event] = [e for e in store.events() if e["kind"] == "review"]
     assert event["request_id"] == "review-77"  # grep the access log for it to see what the reviewer asked for and how long it took
+
+
+def test_gpu_memory_is_reported_only_on_a_gpu(segmenter, tmp_path, monkeypatch):  # noqa: F811
+    import torch
+    from fastapi.testclient import TestClient
+
+    cpu = scrape(TestClient(web.create_app(segmenter, INFO, feedback=Store(tmp_path / "cpu"))))
+    assert "sam_gpu_memory_bytes" not in cpu  # a CPU pod has no such series to alert on or draw
+
+    monkeypatch.setattr(segmenter, "device", "cuda")  # only /metrics is read, so nothing needs a real GPU
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda *a: 3_000_000_000)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda *a: 4_000_000_000)
+    gpu = scrape(TestClient(web.create_app(segmenter, INFO, feedback=Store(tmp_path / "gpu"))))
+    assert sample(gpu, "sam_gpu_memory_bytes", kind="peak_allocated") == 3e9
+    assert sample(gpu, "sam_gpu_memory_bytes", kind="reserved") == 4e9
+
+
+def test_asking_for_cuda_without_a_gpu_is_an_error_not_a_quiet_cpu_run(monkeypatch):
+    import torch
+
+    from sam_plat import modeling
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    for name in ("cuda", "cuda:1"):
+        with pytest.raises(RuntimeError, match="sees no GPU"):
+            modeling.pick_device(name)
+    assert modeling.pick_device("cpu") == "cpu"  # naming a device that exists is untouched
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    assert modeling.pick_device("auto") == "cuda" and modeling.pick_device("cuda") == "cuda"

@@ -1,0 +1,7 @@
+# Scale the app to zero outside working hours (KEDA). A component, not a base: add it to an overlay with
+#   components: [../app-autoscale]
+# It needs KEDA on the cluster (infra/aws/keda.tf installs it on EKS; `make keda-up` on the local cluster).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - scaledobject.yaml

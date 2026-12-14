@@ -73,6 +73,29 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  gpu-image:
+    # The app image built for a GPU node: the locked torch version from PyTorch's CUDA index, the rest of the lockfile untouched.
+    # The Dockerfile asserts it ended up with that version built for CUDA. This shows the image builds; it cannot show a GPU
+    # working (no runner has one). It is a big build (several GB of CUDA libraries): if the runner runs out of disk, free some
+    # first. Never run on GitHub yet. docs/gpu.md.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the CUDA image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/Dockerfile.app
+          build-args: TORCH_BACKEND=cu132
+          push: false
+
+      - name: The GPU overlay builds
+        run: kubectl kustomize infra/app-gpu >/dev/null
+
   infra-aws:
     # infra/aws is validated and tested with every provider mocked: no AWS account, credentials or network access to AWS is
     # involved, and nothing is ever planned against a real account here.

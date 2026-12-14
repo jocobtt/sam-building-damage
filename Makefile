@@ -9,7 +9,7 @@ ZENML_NAMESPACE := $(call platform,ZENML_NAMESPACE)
 STACK_LOCAL     := $(call platform,STACK_LOCAL)
 STACK_K8S       := $(call platform,STACK_K8S)
 
-.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings obs-build obs-test obs-up obs-down obs-test-cluster
+.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings obs-build obs-test obs-up obs-down obs-test-cluster gpu-image keda-up keda-down
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  \033[1m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -116,6 +116,16 @@ obs-test-cluster: ## the same promtool check and unit tests as obs-test, run in 
 	@for i in $$(seq 90); do s=$$(kubectl -n monitoring get job sam-promtool -o jsonpath='{.status.succeeded}{.status.failed}'); [ -n "$$s" ] && break; sleep 2; done; \
 	kubectl -n monitoring logs job/sam-promtool -c check-rules; kubectl -n monitoring logs job/sam-promtool -c unit-tests; \
 	[ "$$(kubectl -n monitoring get job sam-promtool -o jsonpath='{.status.succeeded}')" = 1 ] || { echo FAILED; exit 1; }
+
+gpu-image: ## build the app image for a GPU node (CUDA torch, linux/amd64) as sam-app:cuda; see docs/gpu.md (several GB of wheels; slow under emulation on an Apple-silicon Mac)
+	docker build --platform linux/amd64 -f infra/docker/Dockerfile.app --build-arg TORCH_BACKEND=$(or $(TORCH_BACKEND),cu132) --build-arg PYTHON_VERSION=$$(cut -d. -f1,2 .python-version) -t sam-app:cuda .
+
+keda-up: ## install KEDA (scales the app on a schedule or a metric, including to zero) into the local cluster: ~190 MB of images; keep the version equal to infra/aws/variables.tf
+	helm upgrade --install keda keda --repo https://kedacore.github.io/charts --version 2.21.1 -n keda --create-namespace --wait --timeout 5m
+
+keda-down: ## remove KEDA from the local cluster (its ScaledObjects stop working; the app keeps whatever replica count it has)
+	helm uninstall keda -n keda
+	kubectl delete namespace keda --ignore-not-found
 
 lifecycle-demo: sync ## train, gate, serve, observe, review, retrain, gate, restart, roll back: offline, synthetic data, about 10 s
 	uv run python experiments/lifecycle_demo.py

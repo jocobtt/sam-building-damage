@@ -34,6 +34,7 @@ flowchart LR
 |---|---|
 | `main.tf` | VPC (private `/20` subnets, flow logs, locked-down default security group), S3 gateway endpoint, EKS cluster (KMS-encrypted secrets, all five control-plane log types, access entries, private endpoint plus a public one only for `api_allowed_cidrs`), a small tainted system node group, the EBS CSI driver |
 | `karpenter.tf` | Karpenter's IAM (Pod Identity), node role, SQS interruption queue and EventBridge rules, the controller's Helm release, then the node chart below |
+| `gpu.tf`, `keda.tf` | The NVIDIA device plugin (with `gpu_pool_enabled`) and KEDA (with `keda_enabled`); see [docs/gpu.md](../../docs/gpu.md) |
 | `charts/karpenter-nodes` | An `EC2NodeClass` (Amazon Linux 2023 or Bottlerocket by alias, IMDSv2 with one hop, encrypted gp3 root) and two `NodePool`s: **cpu** (spot first, c/m/r families, hard vCPU ceiling, consolidation, nodes recycled every 14 days) and an optional **gpu** pool (on-demand, tainted, scales from zero) |
 | `storage.tf` | Artifact bucket (block public access, no ACLs, versioning, SSE-KMS with a rotated key, TLS-only policy, lifecycle for old versions and failed uploads) and an ECR repository (immutable tags, scan on push, KMS, lifecycle) |
 | `workload_iam.tf` | One role for the app and pipeline pods: read and write that bucket and use its key, nothing else; handed to named service accounts only |

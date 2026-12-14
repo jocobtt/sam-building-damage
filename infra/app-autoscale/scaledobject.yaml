@@ -1,0 +1,36 @@
+# The app runs on weekdays 08:00-18:00 and is off otherwise, so a GPU node is paid for while someone can use it. Two things keep
+# it up: the clock, and a request in progress (so a long analysis is not killed at 18:00).
+#
+# Change the hours and zone here. Outside them, nothing answers: the first request of the morning waits for the schedule, and a
+# request out of hours is refused by the Service. To use it out of hours, hold it up until you are done:
+#   kubectl -n sam-app annotate scaledobject/sam-app autoscaling.keda.sh/paused-replicas=1 --overwrite
+#   kubectl -n sam-app annotate scaledobject/sam-app autoscaling.keda.sh/paused-replicas-            # let the schedule rule again
+# This is a schedule, not scaling on demand: waking on the first request needs a queue or a request-holding proxy in front
+# (docs/gpu.md, "What this does not do").
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: sam-app
+  namespace: sam-app
+spec:
+  scaleTargetRef:
+    name: sam-app
+  minReplicaCount: 0
+  maxReplicaCount: 1  # one model, one accelerator: a second replica would add a second GPU and no throughput for this design
+  pollingInterval: 30
+  cooldownPeriod: 300  # how long it must have been idle before it goes to zero
+  triggers:
+    - type: cron
+      metadata:
+        timezone: UTC
+        start: 0 8 * * 1-5
+        end: 0 18 * * 1-5
+        desiredReplicas: "1"
+    - type: prometheus
+      metadata:
+        # Environment-specific: the in-cluster Prometheus from infra/observability (kube-prometheus-stack's Service).
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+        query: max(sam_model_busy{job="sam-app"}) or vector(0)
+        threshold: "1"
+        activationThreshold: "0"  # any request holding the model counts as busy, so the pod stays
+        ignoreNullValues: "true"

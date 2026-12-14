@@ -77,8 +77,10 @@ have been measured.
 
 ### SamDown
 
-No target with `up == 1` for ten minutes: no pod is ready, or Prometheus cannot scrape it. If the app was scaled to zero on purpose
-(`kubectl -n sam-app scale deploy/sam-app --replicas=0`), this is expected: silence it, or scale back up.
+No target with `up == 1` for ten minutes: no pod is ready, or Prometheus cannot scrape it. It is not raised while the Deployment's
+desired replicas are 0 (kube-state-metrics), which is what the nightly scale-to-zero in `infra/app-autoscale` and a manual
+`kubectl -n sam-app scale deploy/sam-app --replicas=0` both look like. If kube-state-metrics is down, the exception cannot be
+evaluated and the alert fires as before.
 
 1. `kubectl -n sam-app get pods,endpoints` and `describe pod`: Pending (image pull, volume, memory request), CrashLoopBackOff (logs), or running but not ready.
 2. Not ready after a long time: models still loading, or the ZenML server (the registry) unreachable: `/readyz` says which; the startup log line `loading models` names the versions.

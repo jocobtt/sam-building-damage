@@ -232,13 +232,14 @@ groups:
       - alert: SamDown
         expr: |
           absent(up{job="sam-app"} == 1)
+            unless on() (kube_deployment_spec_replicas{namespace="sam-app", deployment="sam-app"} == 0)
         for: 10m
         labels: {severity: warning}
         annotations:
           summary: "No healthy sam-app target is being scraped"
           description: >-
             Prometheus has had no `up == 1` sample for the app for 10 minutes: the pod is not running, not ready, or not being
-            scraped. Scaled to zero on purpose? Then silence this.
+            scraped. Not raised while the Deployment is scaled to zero (the schedule in infra/app-autoscale does that every night).
           runbook: "docs/runbook.md#samdown"
       - alert: SamQueueWaitHigh
         expr: |

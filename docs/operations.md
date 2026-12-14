@@ -35,6 +35,7 @@ create series.
 | `sam_model_info` | gauge (always 1) | detector, decoder, damage, structural, sam | **which versions are serving**; join on it to split any other series by model |
 | `sam_start_time_seconds` | gauge | | when the process started (restarts = changes in this) |
 | `sam_process_peak_memory_bytes` | gauge | | peak resident memory so far |
+| `sam_gpu_memory_bytes` | gauge | `kind` (`peak_allocated`, `reserved`) | GPU memory torch holds in this process; only exported when the app runs on CUDA ([gpu.md](gpu.md)) |
 
 Starting points in PromQL:
 
@@ -166,6 +167,8 @@ On that CPU pod the encode stage was again about 92 % of compute (18.4 s of abou
 
 That measurement predates lazy window encoding, which put the encoder behind the detector. Run again (2026-12-14, after `make deploy-app` with the new code), a noise image now takes 1.2 s because it has no box above the threshold and no window is encoded; that is the best case, not a typical one. A real 1024 px xBD image (dense city, 79 buildings, all four windows needed) took 20 s p50 alone and 38 s p50 with two clients at once (queue 16 s, work 19 s), peak memory 3.3 GiB: the same as before, because there was nothing to skip.
 
+**Local cluster version.** The Rancher Desktop cluster was upgraded on 2026-12-14 from k3s 1.32.3 to 1.36.7 (the version `infra/aws` defaults to), one minor at a time (1.33.13, 1.34.13, 1.35.11, 1.36.7), after copying its datastore and volumes to a tarball. Each step restarted the cluster and every pod came back ready. On 1.36.7: ZenML, MLflow, SeaweedFS and the registry answered; `make deploy-app` rolled the app out and it loaded its three models from the cluster registry; warm analyses of the same real image took 19-20 s (the first request after a start was 37 s), as before; Prometheus had every target up and no alert firing, the promtool tests passed in the cluster, and KEDA still scaled the app to zero. k3s upgraded its bundled Traefik from 34.2.1 to 40.1.8 on its own (nothing here uses it). Charts were already current (kube-prometheus-stack 96.2.1, KEDA 2.21.1, ZenML 0.99.0, MLflow 3.18.1, registry 3.1.4); SeaweedFS is one patch behind (4.57, latest 4.58). The weekly monitor job, run by hand from its CronJob, completed (it reported drift on the load-test uploads, which are not real use). **Not verified:** the training pipelines on 1.36 (nothing ran them after the upgrade).
+
 The AWS version of the cluster (VPC, EKS, Karpenter, S3, ECR) is in [`infra/aws`](../infra/aws/README.md); it has not been applied either.
 
 ## Alerts, dashboard, runbook
@@ -185,4 +188,5 @@ The AWS version of the cluster (VPC, EKS, Karpenter, S3, ECR) is in [`infra/aws`
 2. **Service-level objectives.** Defined above (99 % without a 5xx, 95 % of analyses within 30 s) and alerting on them; the numbers should now be revised from watching real use, which has not happened.
 3. **Quality, not only latency.** The queue and error rate say the app is healthy; they say nothing about whether the grades are right. `sam_buildings_found` and the weekly drift job (`monitor`) are the proxies; `sam_corrections_total` per model version is the closest thing to a live quality signal, and only if reviewers are real. The feedback loop has so far only been run with a simulated reviewer.
 4. **Join the loop.** Put the model versions into the feedback events as well as the request id, so "which model was wrong here" is one lookup. The event already stores the model labels; an index over them is missing.
-5. **Authentication and rate limiting.** There are none (see [SECURITY.md](../SECURITY.md)). Any service use would need both before anything else on this list.
+5. **A real GPU run.** The image, node pool, device plugin, overlay and nightly scale-to-zero are written and checked as far as a laptop can ([gpu.md](gpu.md)); the latency, GPU memory and driver questions need a GPU. The CPU numbers in this document, and the SLO and memory numbers derived from them, should be replaced by GPU ones.
+6. **Authentication and rate limiting.** There are none (see [SECURITY.md](../SECURITY.md)). Any service use would need both before anything else on this list.

@@ -191,3 +191,43 @@ run "listed_cidrs_open_the_public_endpoint" {
     error_message = "A listed CIDR must open the public endpoint (to those CIDRs only: the variable refuses 0.0.0.0/0)."
   }
 }
+
+run "gpu_and_scaling_add_ons_are_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(helm_release.nvidia_device_plugin) == 0 && length(helm_release.keda) == 0
+    error_message = "Neither the GPU device plugin nor KEDA is installed unless asked for."
+  }
+}
+
+run "a_gpu_pool_brings_the_device_plugin_to_its_own_nodes" {
+  command = plan
+
+  variables {
+    gpu_pool_enabled = true
+  }
+
+  assert {
+    condition     = length(helm_release.nvidia_device_plugin) == 1 && helm_release.nvidia_device_plugin[0].version == "0.20.2"
+    error_message = "A GPU pool without the device plugin leaves GPU pods Pending: enabling one installs the other."
+  }
+
+  assert {
+    condition     = strcontains(helm_release.nvidia_device_plugin[0].values[0], "sam-plat/pool")
+    error_message = "The plugin must be pinned to the GPU pool's label: its default selector (an NFD label) matches nothing here."
+  }
+}
+
+run "keda_is_installed_when_asked" {
+  command = plan
+
+  variables {
+    keda_enabled = true
+  }
+
+  assert {
+    condition     = length(helm_release.keda) == 1 && helm_release.keda[0].namespace == "keda"
+    error_message = "keda_enabled installs KEDA into its own namespace."
+  }
+}

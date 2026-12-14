@@ -108,7 +108,7 @@ variable "cpu_pool_limit" {
 }
 
 variable "gpu_pool_enabled" {
-  description = "Create a GPU pool (tainted, scale-from-zero). Needs the NVIDIA device plugin on the cluster, which this module does not install."
+  description = "Create a GPU pool (tainted, scale-from-zero) and install the NVIDIA device plugin that lets pods on it request a GPU."
   type        = bool
   default     = false
 }
@@ -117,6 +117,24 @@ variable "gpu_pool_limit" {
   description = "Ceiling on the GPUs the GPU pool may provision in total."
   type        = number
   default     = 2
+}
+
+variable "nvidia_device_plugin_chart_version" {
+  description = "Version of the NVIDIA k8s-device-plugin Helm chart (installed when gpu_pool_enabled)."
+  type        = string
+  default     = "0.20.2"
+}
+
+variable "keda_enabled" {
+  description = "Install KEDA, which infra/app-autoscale uses to scale the app to zero outside working hours."
+  type        = bool
+  default     = false
+}
+
+variable "keda_chart_version" {
+  description = "Version of the KEDA Helm chart (installed when keda_enabled)."
+  type        = string
+  default     = "2.21.1"
 }
 
 # ---- workloads ----------------------------------------------------------------------------------------------------

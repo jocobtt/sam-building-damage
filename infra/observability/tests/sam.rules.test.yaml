@@ -130,7 +130,36 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: "No healthy sam-app target is being scraped"
-              description: "Prometheus has had no `up == 1` sample for the app for 10 minutes: the pod is not running, not ready, or not being scraped. Scaled to zero on purpose? Then silence this."
+              description: "Prometheus has had no `up == 1` sample for the app for 10 minutes: the pod is not running, not ready, or not being scraped. Not raised while the Deployment is scaled to zero (the schedule in infra/app-autoscale does that every night)."
+              runbook: "docs/runbook.md#samdown"
+
+  - name: scaled to zero on purpose is not an outage, but the same silence with replicas wanted is
+    interval: 1m
+    input_series:
+      # the nightly schedule: one pod for 20 minutes, then none and none wanted
+      - series: 'up{job="sam-app", pod="sam-app-0"}'
+        values: "1x20 _x60"
+      - series: 'kube_deployment_spec_replicas{namespace="sam-app", deployment="sam-app"}'
+        values: "1x20 0x60"
+    alert_rule_test:
+      - {eval_time: 45m, alertname: SamDown, exp_alerts: []}
+      - {eval_time: 75m, alertname: SamDown, exp_alerts: []}
+
+  - name: a pod that is gone while one is wanted is an outage
+    interval: 1m
+    input_series:
+      - series: 'up{job="sam-app", pod="sam-app-0"}'
+        values: "1x20 _x60"
+      - series: 'kube_deployment_spec_replicas{namespace="sam-app", deployment="sam-app"}'
+        values: "1x80"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: SamDown
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "No healthy sam-app target is being scraped"
+              description: "Prometheus has had no `up == 1` sample for the app for 10 minutes: the pod is not running, not ready, or not being scraped. Not raised while the Deployment is scaled to zero (the schedule in infra/app-autoscale does that every night)."
               runbook: "docs/runbook.md#samdown"
 
   - name: a long wait for the model warns

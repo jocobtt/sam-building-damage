@@ -77,6 +77,7 @@ The before/after damage app needs the xBD models, which need the xBD data (sever
 
 - [docs/evaluation.md](docs/evaluation.md): what the measurements taught
 - [docs/operations.md](docs/operations.md): metrics, logs, tracing, version pinning and rollback, the load test, what is missing
+- [docs/gpu.md](docs/gpu.md): the GPU image, node pool, device plugin and scale-to-zero schedule, and what the first real GPU run should check (nothing has run on a GPU yet)
 - [docs/runbook.md](docs/runbook.md): one section per alert: what it means, what to look at, what usually fixes it
 - [docs/model-cards.md](docs/model-cards.md): each served model: use, data, scores, failures
 - [docs/data-and-licenses.md](docs/data-and-licenses.md): data sources, licences, what follows for the weights

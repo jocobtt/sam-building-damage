@@ -25,6 +25,23 @@ WORKDIR /opt/project
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --no-cache
 
+# `cpu` (the default) keeps the lockfile's CPU-only torch. For a GPU node build with `--build-arg TORCH_BACKEND=cu132`:
+# the same torch version from PyTorch's CUDA index, everything else held at its locked version. uv.lock itself is unchanged,
+# so the CPU and GPU images differ in torch and its NVIDIA libraries only. The CUDA runtime comes in the wheels; the node
+# supplies the driver, which must be new enough for the CUDA version named here (docs/gpu.md).
+ARG TORCH_BACKEND=cpu
+RUN case "$TORCH_BACKEND" in \
+      cpu) ;; \
+      cu[0-9][0-9][0-9]) \
+        torch="$(python -c 'import importlib.metadata as m; print(m.version("torch").split("+")[0])')" \
+        && uv export --frozen --no-dev --no-emit-project --no-hashes --no-emit-package torch --no-header -o /tmp/locked.txt \
+        && uv pip install --python /opt/venv/bin/python --no-cache --reinstall-package torch \
+             --index "https://download.pytorch.org/whl/${TORCH_BACKEND}" --index-strategy unsafe-best-match \
+             -c /tmp/locked.txt "torch==${torch}+${TORCH_BACKEND}" \
+        && python -c "import torch; assert torch.__version__ == '${torch}+${TORCH_BACKEND}' and torch.version.cuda, torch.__version__" ;; \
+      *) echo "TORCH_BACKEND must be cpu or a CUDA tag such as cu132, not '$TORCH_BACKEND'" >&2; exit 1 ;; \
+    esac
+
 # Last, so a code change rebuilds only these layers.
 COPY run.py ./
 COPY sam_plat ./sam_plat

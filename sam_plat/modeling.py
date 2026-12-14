@@ -12,6 +12,14 @@ from sam_plat.data import EncodedImage, jitter_boxes
 
 
 def pick_device(device: str = "auto") -> str:
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        # Asked for by name, so do not quietly fall back to the CPU: on a GPU node that means the image has CPU-only torch,
+        # the pod did not get a GPU (no `nvidia.com/gpu` limit, or no device plugin), or the node's driver is older than the
+        # CUDA this torch was built for (`nvidia-smi` on the node shows its driver).
+        raise RuntimeError(
+            f"--device {device} was requested but torch {torch.__version__} (CUDA {torch.version.cuda or 'none'}) sees no GPU. "
+            "Check the image was built with a CUDA torch (TORCH_BACKEND), the pod requests nvidia.com/gpu, and the node's NVIDIA driver is new enough."
+        )
     if device != "auto":
         return device
     if torch.cuda.is_available():

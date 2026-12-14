@@ -130,6 +130,18 @@ def create_app(
 
     registry.collect(peak_memory)
 
+    if str(segmenter.device).startswith("cuda"):
+        # Sizes the GPU: the most torch has had allocated on the card since start, and what it holds reserved from the driver.
+        gpu_memory = registry.gauge("sam_gpu_memory_bytes", "GPU memory held by torch in this process: its peak allocation so far and what it has reserved.", ["kind"])
+
+        def gpu_usage() -> None:
+            import torch
+
+            gpu_memory.set(torch.cuda.max_memory_allocated(), kind="peak_allocated")
+            gpu_memory.set(torch.cuda.memory_reserved(), kind="reserved")
+
+        registry.collect(gpu_usage)
+
     holder = threading.local()  # how many times this thread holds the lock (it is re-entrant)
 
     @contextlib.contextmanager
