@@ -17,12 +17,23 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          # Not root, no extra privileges. The volume is group-writable for the app's group (fsGroup) so it can write /data.
+          # Not set: readOnlyRootFilesystem, because ZenML and Hugging Face write to places that would each need an emptyDir.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
           containers:
             - name: monitor
               image: sam-app:dev
               command: ["python", "run.py", "monitor", "--stack", "sam-k8s-jobs", "--config", "configs/monitor-cluster.yaml"]
               env:
                 - {name: ZENML_STORE_URL, value: "http://zenml.zenml.svc.cluster.local:8080"}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
               volumeMounts:
                 - {name: data, mountPath: /data}
               resources:

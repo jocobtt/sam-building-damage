@@ -8,6 +8,7 @@ import yaml
 from sam_plat.platform import ROOT, get_platform
 
 APP = ROOT / "infra" / "app"
+WEB = ROOT / "sam_plat" / "web.py"
 DOCKER = ROOT / "infra" / "docker"
 
 
@@ -105,3 +106,32 @@ def test_the_jobs_stack_is_registered_with_the_clusters_artifact_store(p):
 
     jobs = {t.value: name for t, name in cluster_stacks(p)[p.stack_k8s_jobs].items()}
     assert jobs == {"orchestrator": "default", "artifact_store": "sam-s3"}
+
+
+def test_probes_and_metrics_scraping_point_at_routes_the_app_serves(objects):
+    pod = objects["Deployment"]["spec"]["template"]
+    container = pod["spec"]["containers"][0]
+    paths = {name: container[name]["httpGet"]["path"] for name in ("startupProbe", "readinessProbe", "livenessProbe")}
+    assert paths == {"startupProbe": "/readyz", "readinessProbe": "/readyz", "livenessProbe": "/healthz"}
+    annotations = pod["metadata"]["annotations"]
+    assert annotations["prometheus.io/scrape"] == "true" and annotations["prometheus.io/port"] == "8000"
+    source = WEB.read_text()
+    for path in {*paths.values(), annotations["prometheus.io/path"]}:
+        assert f'@app.get("{path}")' in source, path
+    assert {"name": "SAM_LOG_FORMAT", "value": "json"} in container["env"]
+    assert container["livenessProbe"]["failureThreshold"] * container["livenessProbe"]["periodSeconds"] >= 90  # patient while torch holds the CPUs
+
+
+def test_the_image_and_pods_do_not_run_as_root():
+    dockerfile = (DOCKER / "Dockerfile.app").read_text()
+    assert "USER 10001:10001" in dockerfile and "--uid 10001" in dockerfile and dockerfile.index("USER 10001") > dockerfile.index("COPY sam_plat")
+    assert "HEALTHCHECK" in dockerfile and "/healthz" in dockerfile
+    for name, pod in (
+        ("app", load_all(APP / "app.yaml")[0]["spec"]["template"]),
+        ("monitor", load_all(APP / "monitor.yaml")[0]["spec"]["jobTemplate"]["spec"]["template"]),
+    ):
+        context = pod["spec"]["securityContext"]
+        assert context["runAsNonRoot"] is True and context["runAsUser"] == context["fsGroup"] == 10001, name
+        assert context["seccompProfile"] == {"type": "RuntimeDefault"}, name
+        container = pod["spec"]["containers"][0]["securityContext"]
+        assert container["allowPrivilegeEscalation"] is False and container["capabilities"] == {"drop": ["ALL"]}, name

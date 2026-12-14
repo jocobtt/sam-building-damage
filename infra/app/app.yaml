@@ -12,7 +12,20 @@ spec:
   template:
     metadata:
       labels: {app: sam-app}
+      annotations:
+        # The usual convention for a Prometheus that discovers pods; the app serves /metrics (docs/operations.md).
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
     spec:
+      # Not root, no extra privileges. The volume is group-writable for the app's group (fsGroup) so it can write /data.
+      # Not set: readOnlyRootFilesystem, because ZenML and Hugging Face write to places that would each need an emptyDir.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: app
           image: sam-app:dev
@@ -29,6 +42,10 @@ spec:
           env:
             # The registry it loads the production models from; artifacts come from the cluster's S3.
             - {name: ZENML_STORE_URL, value: "http://zenml.zenml.svc.cluster.local:8080"}
+            - {name: SAM_LOG_FORMAT, value: json}  # one JSON object per line, for whatever collects the pod's logs
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           ports:
             - {name: http, containerPort: 8000}
           volumeMounts:
@@ -41,12 +58,20 @@ spec:
             limits: {memory: 6Gi}
           # Loading three models (and fetching SAM the first time) takes minutes on CPU.
           startupProbe:
-            httpGet: {path: /api/info, port: http}
+            httpGet: {path: /readyz, port: http}
             periodSeconds: 10
             failureThreshold: 90
           readinessProbe:
-            httpGet: {path: /api/info, port: http}
+            httpGet: {path: /readyz, port: http}
             periodSeconds: 15
+          # /healthz answers from the event loop without touching the model, so it stays up during a long analysis. It is
+          # still slow to answer when torch has every CPU, so the liveness probe is patient: a restart would lose the
+          # analysis in progress and take minutes to reload the models.
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: sam-app-data}
