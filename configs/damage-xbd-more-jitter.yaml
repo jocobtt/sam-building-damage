@@ -1,0 +1,10 @@
+# damage-xbd-more.yaml plus colour jitter (each before/after crop gets its own brightness/contrast change).
+model:
+  name: building-damage-xbd-more-jitter
+parameters:
+  dataset_name: .local/datasets/xbd-pairs
+  val_split: validation
+  max_per_class: 6000
+  epochs: 8
+  learning_rate: 3.0e-4
+  jitter: 0.2

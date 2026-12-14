@@ -1,0 +1,82 @@
+[project]
+name = "sam-plat"
+version = "0.1.0"
+description = "ZenML platform for fine-tuning and serving Segment Anything (SAM) models"
+readme = "README.md"
+keywords = ["segment-anything", "mlops", "zenml", "building-damage", "remote-sensing", "model-registry"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    # ML
+    "datasets>=5.2.0",
+    "monai>=1.6.2",
+    "pillow>=13.0.0",
+    "torch>=2.15.0",
+    "transformers>=5.27.0",
+    # The browser app (sam_plat/web.py); both already come with zenml[server].
+    "opencv-python-headless>=4.9",  # outlines of masks (sam_plat/vector.py)
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    # Platform. Keep zenml pinned to ZENML_VERSION in infra/platform.env (the server's helm chart).
+    "zenml[server]==0.99.0",
+    # ZenML integrations (from `zenml integration export-requirements kubernetes s3 mlflow`)
+    "aws-profile-manager>=0.7.3",
+    "boto3>=1.43.117",
+    "kubernetes>=21.7,<26",
+    "mlflow>=2.1.1,<4",
+    "pandas>=2.0.0",
+    "s3fs>2022.3.0,!=2025.3.1",
+    "scipy>=1.17.1",
+    "onnx>=1.23.2",
+    "onnxscript>=0.7.2",
+    "onnxruntime>=1.32.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/jocobtt/sam-building-damage"
+Documentation = "https://github.com/jocobtt/sam-building-damage/tree/main/docs"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27",  # FastAPI's test client
+    "pytest>=8",
+    "ruff>=0.8",  # lint, run by CI (.github/workflows/ci.yml); `uv run ruff check`
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["sam_plat"]
+
+# Lint only for real errors (undefined names, unused imports, syntax); no style rules or formatter.
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E731"]  # short `name = lambda ...` helpers are fine
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+# Linux (the pipeline images, see infra/docker/Dockerfile) gets CPU-only torch,
+# so the lockfile doesn't pull ~3GB of CUDA wheels into every image.
+# When training moves to a GPU step operator, give that step its own image.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]

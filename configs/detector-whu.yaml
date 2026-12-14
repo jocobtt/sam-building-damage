@@ -1,0 +1,15 @@
+# WHU Building detector. Prepare the local copy first (see configs/train-whu.yaml), then:
+#   uv run python run.py detector --stack sam-local --config configs/detector-whu.yaml
+# Run from the repo root: dataset_name is a path relative to it. Same data as train-whu.yaml.
+model:
+  name: building-detector-whu
+parameters:
+  dataset_name: .local/datasets/whu
+  image_column: image
+  label_column: mask
+  class_id: 255
+  val_split: validation
+  n_train: 600
+  n_val: 150
+  epochs: 12
+  learning_rate: 1.0e-4

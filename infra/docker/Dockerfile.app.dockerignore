@@ -1,0 +1,10 @@
+# Used by `docker build -f infra/docker/Dockerfile.app .`: send only what the image copies.
+*
+!pyproject.toml
+!uv.lock
+!run.py
+!sam_plat
+!configs
+!infra/platform.env
+**/__pycache__
+**/*.pyc

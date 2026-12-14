@@ -1,0 +1,21 @@
+# configs/damage-feedback.yaml pointed at a SIMULATED review: xBD's true labels on 100 pairs of the `hold` split, entered through the
+# app by experiments/simulate_review.py (feedback in .local/feedback-sim, exported to .local/datasets/feedback-damage-sim).
+# Not real user feedback: it tests the loop and sizes what correct feedback buys. Everything else is the real gate.
+#   uv run python run.py damage-feedback --stack sam-local --config configs/damage-feedback-sim.yaml
+# It retrains building-damage-xbd-context-e4 and, if the gate passes, becomes that model's production version (v1 stays in the registry).
+model:
+  name: building-damage-xbd-context-e4
+parameters:
+  dataset_name: .local/datasets/xbd-pairs
+  val_split: validation   # picks the best epoch
+  test_split: test        # the fixed yardstick: the 40 held-out pairs; training never sees them
+  feedback_dir: .local/datasets/feedback-damage-sim
+  feedback_repeat: 2
+  max_per_class: 6000
+  epochs: 4
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 2.5
+  tolerance: 0.01
+  min_feedback_buildings: 200
+  min_feedback_errors: 10

@@ -1,0 +1,10 @@
+# damage-xbd.yaml with more training pairs (9 of xBD's 17 train shards + the test shard's non-held-out pairs)
+# and a higher per-level cap. Prepare with experiments/prepare_xbd_pairs.py after downloading the shards.
+model:
+  name: building-damage-xbd-more
+parameters:
+  dataset_name: .local/datasets/xbd-pairs
+  val_split: validation
+  max_per_class: 6000
+  epochs: 8
+  learning_rate: 3.0e-4

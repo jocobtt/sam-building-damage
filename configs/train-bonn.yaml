@@ -1,0 +1,22 @@
+# Bonn Roof Material: 384 px Maxar aerial tiles of Bonn, Germany, with roof outlines from OpenStreetMap.
+# Download and extract bonn_roof_material_v2.zip from figshare (doi 10.6084/m9.figshare.28713194) into
+# .local/datasets/bonn-raw/, then:
+#   uv run python experiments/prepare_bonn.py
+#   uv run python run.py train --stack sam-local --config configs/train-bonn.yaml
+# Run from the repo root. The imagery is Maxar open data and the outlines come from OpenStreetMap; figshare lists
+# no license, so check the upstream terms. Same settings as configs/train-whu.yaml, so the two are comparable.
+model:
+  name: sam-roofs-bonn  # a different dataset, so a separate registry entry
+parameters:
+  dataset_name: .local/datasets/bonn
+  image_column: image
+  label_column: mask
+  class_id: 255  # the masks are 0/255
+  val_split: validation
+  streaming: false
+  model_name: facebook/sam-vit-base
+  n_train: 421  # of 433 train tiles; 12 have no roof the pipeline can use (94 of 98 validation tiles do)
+  n_val: 94
+  max_regions: 32
+  epochs: 8
+  learning_rate: 1.0e-5

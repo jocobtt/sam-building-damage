@@ -1,0 +1,15 @@
+# The browser app, its storage and the weekly monitoring job. Not part of `make up` (infra/k8s): the app
+# can't start until the trained models are in the cluster's registry. Apply with `make deploy-app`, which
+# builds the image first and puts its tag in place of `sam-app:dev`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - storage.yaml
+  - app.yaml
+  - monitor.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: sam-plat
+    includeSelectors: false

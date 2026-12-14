@@ -1,0 +1,17 @@
+# A building detector that supplies SAM's boxes (Humanitarian OpenStreetMap tiles, like
+# configs/train.yaml). Run: `make train-detector-local`, or
+#   uv run python run.py detector --stack sam-local
+# About 15 minutes after a one-off 6 GB download (shared with configs/train.yaml's).
+# Needs no ground-truth boxes at run time: SAM + this detector segment an image on their own.
+model:
+  name: building-detector  # one per class and dataset: a detector does not transfer between imagery
+parameters:
+  dataset_name: hotosm/vhr-building-segmentation
+  image_column: image
+  label_column: mask
+  class_id: 255  # the masks are 0/255
+  val_split: validation
+  n_train: 600
+  n_val: 150
+  epochs: 12
+  learning_rate: 1.0e-4

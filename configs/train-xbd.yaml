@@ -1,0 +1,22 @@
+# A SAM decoder trained on xBD's 0.5 m satellite tiles (footprints from the before images). The app outlines xBD buildings with the WHU decoder
+# (0.3 m aerial photos of Christchurch), which was trained on different imagery; this is the same recipe on the imagery it is used on.
+# Prepare the tiles first (the same ones configs/detector-xbd-more.yaml uses), then train:
+#   uv run python experiments/prepare_xbd_detector.py
+#   uv run python run.py train --stack sam-local --config configs/train-xbd.yaml
+# Score it inside the whole chain with experiments/evaluate_chain.py --decoder sam-buildings-xbd
+# Same settings as configs/train-whu.yaml. The 40 held-out test pairs are in neither split.
+model:
+  name: sam-buildings-xbd  # a different imagery source, so a separate registry entry
+parameters:
+  dataset_name: .local/datasets/xbd-detector
+  image_column: image
+  label_column: mask
+  class_id: 255  # the masks are 0/255
+  val_split: validation
+  streaming: false
+  model_name: facebook/sam-vit-base
+  n_train: 600
+  n_val: 150
+  max_regions: 32
+  epochs: 8
+  learning_rate: 1.0e-5

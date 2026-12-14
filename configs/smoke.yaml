@@ -1,0 +1,5 @@
+# Parameters for `run.py smoke`. Keep this file to pipeline knobs only:
+# where/how it runs (docker image, k8s resources, secrets) is in sam_plat/platform.py,
+# chosen from the active stack.
+parameters:
+  size: 64

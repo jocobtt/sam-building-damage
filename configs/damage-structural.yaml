@@ -1,0 +1,18 @@
+# A structural-damage classifier: it sees only the building (everything outside the footprint is greyed out) and is trained on the
+# kinds of disaster where damage is to roofs and walls (wind, fire, earthquake), not flood, where xBD's labels mostly mean "surrounded by
+# water". Compare it with the all-purpose classifier on held-out wind pairs: experiments/score_structural.py
+#   uv run python run.py damage --stack sam-local --config configs/damage-structural.yaml
+# context 1.3: with the surroundings greyed out, a wide window only shrinks the building, so the window hugs it.
+# Serving needs each building's footprint (the app's found buildings carry one); a crop without it is refused.
+model:
+  name: building-damage-structural
+parameters:
+  dataset_name: .local/datasets/xbd-pairs
+  val_split: validation
+  max_per_class: 6000
+  epochs: 4
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 1.3
+  focus: building
+  kinds: [wind, fire, earthquake]

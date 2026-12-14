@@ -1,0 +1,14 @@
+# Compare what the app has been uploaded with against the data the detector was checked on.
+#   uv run python run.py monitor --stack sam-local        # or: make monitor
+# Reads the app's log (.local/monitor/predictions.jsonl: numbers only, written by `make app-damage`
+# and friends) for uploads handled by the CURRENT production detector, and profiles `n_reference`
+# images of a held-out split with the same detector. Nothing is retrained or promoted.
+parameters:
+  detector: building-detector-xbd-more
+  dataset_name: .local/datasets/xbd-pairs
+  split: validation
+  image_column: t1_image   # xBD pairs: the "before" image; for the WHU detector use dataset .local/datasets/whu, column image
+  monitor_dir: .local/monitor
+  n_reference: 150
+  min_live: 30             # uploads needed before any number is judged
+  window_days: 30          # only look at the last month of uploads

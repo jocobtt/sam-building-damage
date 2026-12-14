@@ -1,0 +1,15 @@
+# Same pipeline on an open dataset (no gating), handy to check a stack works:
+#   uv run python run.py train --stack sam-local --config configs/train-foodseg.yaml
+model:
+  name: sam-foodseg-bread
+parameters:
+  dataset_name: EduardoPacheco/FoodSeg103
+  image_column: image
+  label_column: label
+  class_id: 58  # bread
+  model_name: facebook/sam-vit-base
+  n_train: 30
+  n_val: 15
+  split_gap: 20
+  epochs: 10
+  learning_rate: 1.0e-5

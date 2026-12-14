@@ -1,0 +1,19 @@
+# Aerial building footprints (roofs seen from above): open licence, no token needed.
+# https://huggingface.co/datasets/hotosm/vhr-building-segmentation
+# Imagery CC-BY 4.0 (OpenAerialMap), labels ODbL 1.0 (OpenStreetMap): attribute both.
+# The default for `make train-local` / `make train-k8s`.
+model:
+  name: sam-buildings
+parameters:
+  dataset_name: hotosm/vhr-building-segmentation
+  image_column: image
+  label_column: mask
+  class_id: 255  # the masks are 0/255
+  val_split: validation  # split by mapping project, so these are unseen areas
+  streaming: false  # rows are stored project by project: download all (6 GB) and sample evenly
+  model_name: facebook/sam-vit-base
+  n_train: 600
+  n_val: 150
+  max_regions: 32  # tiles often hold many small buildings
+  epochs: 8
+  learning_rate: 1.0e-5

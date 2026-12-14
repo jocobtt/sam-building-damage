@@ -1,0 +1,11 @@
+# Damage grading on xBD building pairs. Prepare the local pairs first (see experiments/prepare_xbd_pairs.py), then:
+#   uv run python run.py damage --stack sam-local --config configs/damage-xbd.yaml
+# Run from the repo root: dataset_name is a path relative to it.
+model:
+  name: building-damage-xbd
+parameters:
+  dataset_name: .local/datasets/xbd-pairs
+  val_split: validation
+  max_per_class: 3000  # of each damage level for training (most buildings are undamaged)
+  epochs: 8
+  learning_rate: 3.0e-4

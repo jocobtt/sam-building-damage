@@ -1,0 +1,17 @@
+# Street scenes (the first dataset this project was tried on):
+#   uv run python run.py train --stack sam-local --config configs/train-sidewalk.yaml
+# segments/sidewalk-semantic is gated: accept its terms on the Hugging Face page with the
+# account whose token you give `make stack` (stored as the `hf` secret).
+model:
+  name: sam-flat-sidewalk  # one registry entry per base model + class
+parameters:
+  dataset_name: segments/sidewalk-semantic
+  image_column: pixel_values
+  label_column: label
+  class_id: 2  # flat-sidewalk; the run logs the name it finds for this id
+  model_name: facebook/sam-vit-base
+  n_train: 40
+  n_val: 10
+  split_gap: 20
+  epochs: 10
+  learning_rate: 1.0e-5

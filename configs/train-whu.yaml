@@ -1,0 +1,22 @@
+# WHU Building: 0.3 m aerial photos of Christchurch, NZ, with building (roof) masks.
+# Prepare the local copy first (downloads a 2,200-tile sample, about 1.4 GB):
+#   uv run python experiments/prepare_whu.py
+#   uv run python run.py train --stack sam-local --config configs/train-whu.yaml
+# Run from the repo root: dataset_name is a path relative to it.
+# Hugging Face's card says CC-BY 4.0; the original was released for academic use, so check
+# before commercial use. Same settings as configs/train.yaml, so the two are comparable.
+model:
+  name: sam-buildings-whu  # not sam-buildings: a different dataset, so a separate registry entry
+parameters:
+  dataset_name: .local/datasets/whu
+  image_column: image
+  label_column: mask
+  class_id: 255  # the masks are 0/255
+  val_split: validation
+  streaming: false
+  model_name: facebook/sam-vit-base
+  n_train: 600
+  n_val: 150
+  max_regions: 32
+  epochs: 8
+  learning_rate: 1.0e-5

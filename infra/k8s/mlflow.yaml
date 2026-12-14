@@ -1,0 +1,71 @@
+# MLflow tracking server for the ZenML experiment tracker.
+# Metadata in SQLite and artifacts on a PVC, proxied through the server
+# (--serve-artifacts), so clients and pods need no storage credentials.
+# Image tag is pinned in kustomization.yaml (keep it in step with mlflow in uv.lock).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlflow-data
+  namespace: sam-infra
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: sam-infra
+  labels: {app: mlflow}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: mlflow}
+  template:
+    metadata:
+      labels: {app: mlflow}
+    spec:
+      containers:
+        - name: mlflow
+          image: ghcr.io/mlflow/mlflow  # tag pinned in kustomization.yaml
+          command:
+            - mlflow
+            - server
+            - --host=0.0.0.0
+            - --port=5050
+            - --backend-store-uri=sqlite:////mlflow/mlflow.db
+            - --artifacts-destination=/mlflow/artifacts
+            - --serve-artifacts
+            # One worker: the default of several, each importing MLflow, is OOM-killed at the 2Gi limit.
+            - --workers=1
+            # MLflow 3 rejects unknown Host headers. Pods and the Mac both use mlflow.sam.test.
+            - --allowed-hosts=mlflow.sam.test,mlflow.sam.test:5050,localhost,localhost:5050
+          ports:
+            - {name: http, containerPort: 5050}
+          # TCP probe: an HTTP probe would use the pod IP as Host and get rejected.
+          readinessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: data, mountPath: /mlflow}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: mlflow-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: sam-infra
+spec:
+  type: LoadBalancer
+  selector: {app: mlflow}
+  ports:
+    - {name: http, port: 5050, targetPort: http}

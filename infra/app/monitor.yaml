@@ -1,0 +1,33 @@
+# Weekly drift report for the detector, from the numbers the app logged to the shared volume.
+# Runs the `monitor` pipeline in this one pod (stack sam-k8s-jobs); the report lands in the ZenML server.
+# Read it there, or: kubectl -n sam-app logs job/<name>. Run it now: kubectl -n sam-app create job --from=cronjob/sam-monitor now
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sam-monitor
+  namespace: sam-app
+spec:
+  schedule: "0 6 * * 1"  # Mondays 06:00, the cluster's clock (UTC)
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: monitor
+              image: sam-app:dev
+              command: ["python", "run.py", "monitor", "--stack", "sam-k8s-jobs", "--config", "configs/monitor-cluster.yaml"]
+              env:
+                - {name: ZENML_STORE_URL, value: "http://zenml.zenml.svc.cluster.local:8080"}
+              volumeMounts:
+                - {name: data, mountPath: /data}
+              resources:
+                requests: {cpu: 250m, memory: 512Mi}
+                limits: {memory: 2Gi}  # no model inference here: the reference comes from the registry
+          volumes:
+            - name: data
+              persistentVolumeClaim: {claimName: sam-app-data}

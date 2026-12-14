@@ -1,0 +1,14 @@
+# damage-xbd-context-e4.yaml with a ResNet-50 backbone instead of ResNet-18. Batch 16: the run stalled on an 18 GB Mac at
+# batch 64 and again at 32 (memory: Rancher's VM holds most of the RAM); timed alone, batch 16 takes 0.34 s a step on 3.3 GB.
+model:
+  name: building-damage-xbd-r50-context-e4
+parameters:
+  model_name: microsoft/resnet-50
+  dataset_name: .local/datasets/xbd-pairs
+  val_split: validation
+  max_per_class: 6000
+  epochs: 4
+  batch_size: 16
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 2.5

@@ -1,0 +1,13 @@
+# Where the app keeps what it writes: corrections (/data/feedback), the numbers behind drift monitoring
+# (/data/monitor) and the Hugging Face model cache (/data/hf), so a restart doesn't re-download SAM.
+# The monitor job mounts the same volume; both pods land on the one node, which ReadWriteOnce allows.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sam-app-data
+  namespace: sam-app
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi

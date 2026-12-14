@@ -1,0 +1,21 @@
+# Everything in-cluster except the ZenML server (helm, see infra/helm/) and the
+# generated credentials (infra/up.sh). Apply with: kubectl apply -k infra/k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - seaweedfs.yaml
+  - mlflow.yaml
+  - coredns-custom.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: sam-plat
+    includeSelectors: false
+
+# Pin images here, not in the manifests. Keep mlflow in step with the mlflow version in uv.lock.
+images:
+  - name: chrislusf/seaweedfs
+    newTag: "4.57"
+  - name: ghcr.io/mlflow/mlflow
+    newTag: v3.18.1

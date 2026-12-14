@@ -1,0 +1,11 @@
+# damage-xbd-context.yaml for 4 epochs instead of 8: it peaked at epoch 2 and then overfitted.
+model:
+  name: building-damage-xbd-context-e4
+parameters:
+  dataset_name: .local/datasets/xbd-pairs
+  val_split: validation
+  max_per_class: 6000
+  epochs: 4
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 2.5

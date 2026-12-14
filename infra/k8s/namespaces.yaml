@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sam-infra       # SeaweedFS (S3) + MLflow
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zenml           # ZenML server (helm)
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zenml-runs      # pipeline orchestrator + step pods

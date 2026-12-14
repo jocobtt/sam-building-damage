@@ -1,0 +1,19 @@
+# Real roofs: 50 photos of single houses with a clean outline each.
+# https://huggingface.co/datasets/Sai150/roof-top-dataset (MIT; the card doesn't say where
+# the imagery comes from, so check that before using the model for anything beyond testing).
+#   uv run python run.py train --stack sam-local --config configs/train-roofs.yaml
+# Only 50 images and no validation split: the score here is from 15 images, so it is noisy.
+# For a trustworthy number, use experiments/crossval.py (5-fold over all 50).
+model:
+  name: sam-roofs
+parameters:
+  dataset_name: Sai150/roof-top-dataset
+  image_column: image
+  label_column: mask
+  class_id: 255  # the masks are 0/255
+  model_name: facebook/sam-vit-base
+  n_train: 33
+  split_gap: 2
+  n_val: 15
+  epochs: 20
+  learning_rate: 1.0e-5

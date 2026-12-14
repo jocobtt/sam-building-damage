@@ -1,0 +1,74 @@
+# CI for sam_plat: lint, tests, and a check that the pipeline image still builds.
+# It never trains, downloads datasets, or touches a cluster. Training runs through ZenML
+# on your own stack (see the README); the tests use tiny random models and finish in under a minute.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch or PR replaces the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with the uv in infra/docker/Dockerfile (the one that writes uv.lock).
+  UV_VERSION: "0.6.14"
+  ZENML_ANALYTICS_OPT_IN: "false"
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      # --locked fails if pyproject.toml and uv.lock disagree, so a forgotten `uv lock` is caught here.
+      - name: Install from the lockfile
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check
+
+      # Importing the pipelines is what `--help` does to build its list of choices,
+      # so this catches a broken step or pipeline module even if no test touches it.
+      - name: Pipelines import
+        run: uv run python run.py --help
+
+      - name: Tests
+        run: uv run pytest -q
+
+  image:
+    # The pipeline pods' dependency image installs straight from uv.lock on Linux
+    # (CPU-only torch). This catches a lockfile that works on a Mac but not there.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the dependency image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,8 @@
+# The monitor job's config inside the cluster (infra/app/monitor.yaml). There is no dataset in the pod, so
+# the reference profile comes from the detector's own registry entry, put there by `make promote-models`.
+parameters:
+  detector: building-detector-xbd
+  monitor_dir: /data/monitor
+  min_live: 30
+  window_days: 30
+  device: cpu

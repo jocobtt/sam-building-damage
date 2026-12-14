@@ -1,0 +1,24 @@
+# Retrain the WHU detector on its original data plus the images reviewed in the app, and promote
+# it only if it keeps its score on the held-out WHU `test` split AND improves on the reviewed images.
+#   uv run python experiments/export_feedback.py        # reviewed images -> .local/datasets/feedback
+#   uv run python run.py detector-feedback --stack sam-local          # or: make retrain-detector-local
+# The model name is the production detector this run may replace (the app serves its production version).
+# For the xBD detector use a copy with name building-detector-xbd and the xBD dataset, as in detector-xbd.yaml.
+model:
+  name: building-detector-whu
+parameters:
+  dataset_name: .local/datasets/whu
+  image_column: image
+  label_column: mask
+  class_id: 255
+  val_split: validation   # picks the best epoch
+  test_split: test        # the fixed yardstick; training never sees it
+  n_train: 600
+  n_val: 150
+  n_test: 150
+  feedback_dir: .local/datasets/feedback
+  feedback_repeat: 2      # each reviewed training tile counts twice: they are few, and they are the corrections
+  epochs: 12
+  learning_rate: 1.0e-4
+  tolerance: 0.01         # may lose at most this much F1 on the test split
+  min_feedback_tiles: 20  # fewer reviewed validation tiles than this can't show a gain; the run trains but never promotes

@@ -1,0 +1,4 @@
+# Build context for infra/docker/Dockerfile: only what it copies.
+*
+!pyproject.toml
+!uv.lock

@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sam-app
+  namespace: sam-app
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one pod owns the volume and the models; a rolling update would need memory for two
+  selector:
+    matchLabels: {app: sam-app}
+  template:
+    metadata:
+      labels: {app: sam-app}
+    spec:
+      containers:
+        - name: app
+          image: sam-app:dev
+          command: ["python", "-m", "sam_plat.web"]
+          args:
+            - --host=0.0.0.0
+            - --port=8000
+            - --device=cpu
+            - --detector=building-detector-xbd
+            - --decoder=sam-buildings-whu
+            - --damage=building-damage-xbd-context-e4
+            - --feedback=/data/feedback
+            - --monitor=/data/monitor
+          env:
+            # The registry it loads the production models from; artifacts come from the cluster's S3.
+            - {name: ZENML_STORE_URL, value: "http://zenml.zenml.svc.cluster.local:8080"}
+          ports:
+            - {name: http, containerPort: 8000}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            # Idle it holds about 1.3 GiB; analysing a 1024 px image on CPU peaked at 3.7 GiB (measured from the pod's
+            # /sys/fs/cgroup/memory.peak on a 12 GB Rancher VM; it was OOM-killed at 3 and 4 GiB on the 8 GB VM). 6 GiB leaves
+            # headroom for concurrent requests. Re-measure if the models or the window size change.
+            requests: {cpu: 500m, memory: 3Gi}
+            limits: {memory: 6Gi}
+          # Loading three models (and fetching SAM the first time) takes minutes on CPU.
+          startupProbe:
+            httpGet: {path: /api/info, port: http}
+            periodSeconds: 10
+            failureThreshold: 90
+          readinessProbe:
+            httpGet: {path: /api/info, port: http}
+            periodSeconds: 15
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: sam-app-data}
+---
+# The app has no login. Rancher Desktop forwards a LoadBalancer port to localhost only; do not put this
+# on a network.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sam-app
+  namespace: sam-app
+spec:
+  type: LoadBalancer
+  selector: {app: sam-app}
+  ports:
+    - {name: http, port: 8765, targetPort: http}

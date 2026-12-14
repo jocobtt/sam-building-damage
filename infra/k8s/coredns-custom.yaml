@@ -1,0 +1,27 @@
+# Makes the platform hostnames resolve inside the cluster, so pods use the same URLs as
+# the Mac (ZenML hands every pod the client's server URL). k3s imports `*.override`
+# keys into the main CoreDNS server block.
+#
+# Each rule rewrites the query to the Service's cluster-local name, then rewrites the
+# answer back to the original name (some resolvers drop answers whose name doesn't
+# match the question). Rules target Service names, not ClusterIPs, so recreating a
+# Service doesn't break DNS.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  sam.override: |
+    rewrite stop {
+        name regex ^zenml\.sam\.test\.$ zenml.zenml.svc.cluster.local.
+        answer name ^zenml\.zenml\.svc\.cluster\.local\.$ zenml.sam.test.
+    }
+    rewrite stop {
+        name regex ^s3\.sam\.test\.$ s3.sam-infra.svc.cluster.local.
+        answer name ^s3\.sam-infra\.svc\.cluster\.local\.$ s3.sam.test.
+    }
+    rewrite stop {
+        name regex ^mlflow\.sam\.test\.$ mlflow.sam-infra.svc.cluster.local.
+        answer name ^mlflow\.sam-infra\.svc\.cluster\.local\.$ mlflow.sam.test.
+    }

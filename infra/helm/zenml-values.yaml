@@ -1,0 +1,35 @@
+# ZenML server on the local Rancher Desktop (k3s) cluster.
+# Installed by infra/up.sh:
+#   helm upgrade --install zenml oci://public.ecr.aws/zenml/zenml --version $ZENML_VERSION -f infra/helm/zenml-values.yaml ...
+# Keys verified against the 0.99.0 chart (top-level key is `server:`; the old `zenml:` key still merges in).
+server:
+  image:
+    # zenml-server is published for linux/amd64 only. On Apple Silicon it runs under
+    # Rancher Desktop's Rosetta emulation; up.sh pre-pulls it with --platform linux/amd64.
+    pullPolicy: IfNotPresent
+
+  # serverURL and service.port are set by up.sh from infra/platform.env.
+  analyticsOptIn: false
+
+  auth:
+    authType: NO_AUTH  # local learning cluster only; never expose this server
+
+  # NO_AUTH signs every request in as the user "default", but ZenML only creates that user when the
+  # server is activated, and does so automatically only with this set. Without it every call fails
+  # with "invalid credentials" (and `zenml login` fails with "Device authorization is not supported").
+  environment:
+    ZENML_SERVER_AUTO_ACTIVATE: "True"
+
+  database:
+    persistence:
+      enabled: true  # SQLite on a PVC; without this every server restart wipes runs/stacks
+      size: 1Gi
+
+  # secretsStore.sql.encryptionKey is passed by up.sh from the zenml-bootstrap secret
+  # (never in git), so ZenML secrets such as the HF token are encrypted at rest.
+
+  service:
+    type: LoadBalancer  # Rancher Desktop forwards LoadBalancer ports to localhost
+
+  ingress:
+    enabled: false

@@ -1,0 +1,22 @@
+# Aerial building footprints (roofs seen from above): open licence, no token needed.
+# https://huggingface.co/datasets/hotosm/vhr-building-segmentation
+# Imagery CC-BY 4.0 (OpenAerialMap), labels ODbL 1.0 (OpenStreetMap): attribute both.
+# The default config with the larger SAM encoder (vit-large): the same tiles, about 2x
+# slower to encode. A decoder is only valid with the encoder it was trained on, hence its
+# own registry name.
+#   uv run python run.py train --stack sam-local --config configs/train-large.yaml
+model:
+  name: sam-buildings-large
+parameters:
+  dataset_name: hotosm/vhr-building-segmentation
+  image_column: image
+  label_column: mask
+  class_id: 255  # the masks are 0/255
+  val_split: validation  # split by mapping project, so these are unseen areas
+  streaming: false  # rows are stored project by project: download all (6 GB) and sample evenly
+  model_name: facebook/sam-vit-large
+  n_train: 600
+  n_val: 150
+  max_regions: 32  # tiles often hold many small buildings
+  epochs: 8
+  learning_rate: 1.0e-5

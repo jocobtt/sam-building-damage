@@ -1,0 +1,33 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: local-dev-cluster
+
+# Enable IPv6 support
+networking:
+  ipFamily: dual
+  podSubnet: "10.244.0.0/16,fd00:10:244::/56"
+  serviceSubnet: "10.96.0.0/16,fd00:10:96::/112"
+
+# Node configurations
+nodes:
+- role: control-plane
+  extraPortMappings:
+  - containerPort: 30000
+    hostPort: 30000
+    protocol: TCP
+  - containerPort: 30001
+    hostPort: 30001
+    protocol: TCP
+  extraMounts:
+  - hostPath: /tmp/data
+    containerPath: /data
+
+- role: worker
+  extraMounts:
+  - hostPath: /tmp/worker1
+    containerPath: /data
+
+- role: worker
+  extraMounts:
+  - hostPath: /tmp/worker2
+    containerPath: /data

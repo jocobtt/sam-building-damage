@@ -1,0 +1,18 @@
+# configs/detector-xbd.yaml (the first xBD finder, 214 tiles from 100 pairs) on 1,500 tiles from the pair dataset's train
+# pairs, which that finder never saw. Prepare the data, then train:
+#   uv run python experiments/prepare_xbd_detector.py
+#   uv run python run.py detector --stack sam-local --config configs/detector-xbd-more.yaml
+# Score it against the first finder, on the same 40 held-out pairs, with experiments/evaluate_chain.py --detector building-detector-xbd-more
+model:
+  name: building-detector-xbd-more  # a separate registry entry, so the finder the app serves is untouched until you choose
+parameters:
+  dataset_name: .local/datasets/xbd-detector
+  image_column: image
+  label_column: mask
+  class_id: 255
+  val_split: validation
+  n_train: 1500
+  n_val: 300
+  min_region_fraction: 0.0005  # xBD buildings are small: 131 px of a 512 px tile
+  epochs: 10  # fewer than the first finder: seven times the tiles per epoch
+  learning_rate: 1.0e-4
