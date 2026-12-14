@@ -116,3 +116,23 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
           trivyignores: infra/aws/.trivyignore
+
+  observability:
+    # The alert rules are checked by promtool (syntax, then the unit tests in simulated time), taken from the Prometheus image
+    # the cluster runs, pinned by digest (v3.17.0-distroless). The Python checks of the rules against the app, and that the
+    # generated dashboard and PrometheusRule are current, run in the `test` job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROMETHEUS_IMAGE: quay.io/prometheus/prometheus@sha256:733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: promtool check rules
+        run: docker run --rm -v "$PWD/infra/observability:/obs:ro" --entrypoint /bin/promtool "$PROMETHEUS_IMAGE" check rules /obs/rules/sam.rules.yaml
+
+      - name: promtool unit tests
+        run: docker run --rm -v "$PWD/infra/observability:/obs:ro" --entrypoint /bin/promtool "$PROMETHEUS_IMAGE" test rules /obs/tests/sam.rules.test.yaml
+
+      - name: The kustomization builds
+        run: kubectl kustomize infra/observability >/dev/null

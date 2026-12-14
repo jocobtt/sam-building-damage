@@ -9,7 +9,7 @@ ZENML_NAMESPACE := $(call platform,ZENML_NAMESPACE)
 STACK_LOCAL     := $(call platform,STACK_LOCAL)
 STACK_K8S       := $(call platform,STACK_K8S)
 
-.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings
+.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings obs-build obs-test obs-up obs-down obs-test-cluster
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  \033[1m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -89,6 +89,33 @@ encode-profile: ## where the encode time goes, and what fp16 or batching do to i
 
 encode-savings: ## lazy window encoding and the fp16 encoder on real images with the registered models
 	uv run python experiments/encode_savings.py
+
+obs-build: ## regenerate the Grafana dashboard JSON and the PrometheusRule from their sources (infra/observability)
+	uv run python infra/observability/build_dashboard.py
+	uv run python infra/observability/operator/render_prometheusrule.py
+
+PROMTOOL ?= promtool
+obs-test: ## check the alert rules with promtool and run their unit tests (needs promtool; PROMTOOL=/path if it is not on PATH)
+	@command -v $(PROMTOOL) >/dev/null || { echo "promtool not found: it ships in the Prometheus release tarball (https://prometheus.io/download/)"; exit 1; }
+	$(PROMTOOL) check rules infra/observability/rules/sam.rules.yaml
+	$(PROMTOOL) test rules infra/observability/tests/sam.rules.test.yaml
+
+obs-up: ## Prometheus, Grafana and the app's rules, dashboard and PodMonitor on the local cluster (namespace monitoring; ~650 MB of images the first time)
+	helm install kube-prometheus-stack oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.2.1 -n monitoring --create-namespace -f infra/observability/local/values.yaml --wait --timeout 12m
+	kubectl apply -k infra/observability
+
+obs-down: ## remove that monitoring stack again (the app and its volume are untouched)
+	-kubectl delete -k infra/observability
+	helm uninstall kube-prometheus-stack -n monitoring
+	kubectl delete namespace monitoring
+
+obs-test-cluster: ## the same promtool check and unit tests as obs-test, run in the cluster from Prometheus's own image (needs obs-up)
+	kubectl -n monitoring create configmap sam-rules-under-test --from-file=rules.yaml=infra/observability/rules/sam.rules.yaml --from-file=test.yaml=infra/observability/tests/sam.rules.test.yaml --dry-run=client -o yaml | kubectl apply -f -
+	-kubectl -n monitoring delete job sam-promtool --ignore-not-found
+	kubectl apply -f infra/observability/local/promtool-job.yaml
+	@for i in $$(seq 90); do s=$$(kubectl -n monitoring get job sam-promtool -o jsonpath='{.status.succeeded}{.status.failed}'); [ -n "$$s" ] && break; sleep 2; done; \
+	kubectl -n monitoring logs job/sam-promtool -c check-rules; kubectl -n monitoring logs job/sam-promtool -c unit-tests; \
+	[ "$$(kubectl -n monitoring get job sam-promtool -o jsonpath='{.status.succeeded}')" = 1 ] || { echo FAILED; exit 1; }
 
 lifecycle-demo: sync ## train, gate, serve, observe, review, retrain, gate, restart, roll back: offline, synthetic data, about 10 s
 	uv run python experiments/lifecycle_demo.py

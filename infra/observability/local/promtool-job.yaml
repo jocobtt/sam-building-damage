@@ -1,0 +1,34 @@
+# Runs promtool from the same image the cluster's Prometheus uses, against the rule file and its unit tests, which
+# `make obs-test-cluster` puts in the ConfigMap sam-rules-under-test. The image is distroless (no shell, no tar), which
+# is why this is a Job with a mounted ConfigMap and not `kubectl cp` into the Prometheus pod.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sam-promtool
+  namespace: monitoring
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      volumes:
+        - name: work
+          configMap:
+            name: sam-rules-under-test
+            items:
+              - {key: rules.yaml, path: rules/sam.rules.yaml}
+              - {key: test.yaml, path: tests/sam.rules.test.yaml}
+      initContainers:
+        - name: check-rules
+          image: quay.io/prometheus/prometheus:v3.17.0-distroless
+          command: [/bin/promtool, check, rules, /work/rules/sam.rules.yaml]
+          volumeMounts: [{name: work, mountPath: /work}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      containers:
+        - name: unit-tests
+          image: quay.io/prometheus/prometheus:v3.17.0-distroless
+          command: [/bin/promtool, test, rules, /work/tests/sam.rules.test.yaml]
+          volumeMounts: [{name: work, mountPath: /work}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

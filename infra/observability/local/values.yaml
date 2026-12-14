@@ -1,0 +1,62 @@
+# kube-prometheus-stack, trimmed to what the app's monitoring needs on the local Rancher Desktop cluster:
+# Prometheus (with promtool), the operator, kube-state-metrics, Grafana with the dashboard sidecar. No Alertmanager, no
+# node-exporter, none of the chart's own rules or dashboards, no persistence, no TLS webhooks (so no certgen job or image).
+#
+#   helm install kube-prometheus-stack oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
+#     --version 96.2.1 -n monitoring --create-namespace -f infra/observability/local/values.yaml --wait
+#   make obs-up   (does this, then applies infra/observability)
+#
+# Grafana is anonymous read-only (Viewer) because it is reachable only by `kubectl port-forward`; there is no login to type.
+# Do not reuse this file anywhere that is not a laptop.
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+defaultRules: {create: false}
+windowsMonitoring: {enabled: false}
+# k3s runs the control plane inside one process and does not expose these as scrape targets.
+kubeApiServer: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+kubeEtcd: {enabled: false}
+coreDns: {enabled: false}
+kubeDns: {enabled: false}
+kubelet: {enabled: true}  # cAdvisor: container_memory_working_set_bytes, which the memory alert reads
+
+kubeStateMetrics: {enabled: true}
+
+prometheusOperator:
+  admissionWebhooks: {enabled: false}
+  tls: {enabled: false}
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 192Mi}
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    scrapeInterval: 30s
+    evaluationInterval: 1m
+    resources:
+      requests: {cpu: 100m, memory: 400Mi}
+      limits: {memory: 1Gi}
+    # pick up PodMonitors and PrometheusRules from any namespace, whatever their labels
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+
+grafana:
+  enabled: true
+  defaultDashboardsEnabled: false
+  testFramework: {enabled: false}
+  service: {type: ClusterIP}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+  grafana.ini:
+    auth.anonymous: {enabled: true, org_role: Viewer}
+    analytics: {reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false}
+    users: {allow_sign_up: false}
+  sidecar:
+    dashboards: {enabled: true, label: grafana_dashboard, labelValue: "1", searchNamespace: ALL}
+    datasources: {enabled: true}

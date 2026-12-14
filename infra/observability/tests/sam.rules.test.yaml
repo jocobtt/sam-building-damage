@@ -1,0 +1,231 @@
+# Unit tests for ../rules/sam.rules.yaml. Run with `make obs-test` (promtool test rules). Each test feeds the series
+# the app and kube-state-metrics would expose, in a world where time is a list of numbers, and says which alerts must be
+# firing at which minute, and, as often, which must not.
+#
+# Histogram buckets are written le="30.0", as Prometheus 3 stores them (it canonicalises le on ingestion; the app exposes "30").
+# Series notation: `0+10x60` is 0, 10, 20 ... 600 (61 samples, one a minute); `5x60` is sixty-one 5s.
+rule_files:
+  - ../rules/sam.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: ordinary traffic fires nothing
+    interval: 1m
+    input_series:
+      - series: 'sam_http_requests_total{job="sam-app", method="POST", route="/api/analyze", status="200"}'
+        values: "0+2x400"
+      - series: 'sam_http_requests_total{job="sam-app", method="GET", route="/healthz", status="200"}'
+        values: "0+3x400"
+      - series: 'sam_http_request_seconds_bucket{job="sam-app", method="POST", route="/api/analyze", le="30.0"}'
+        values: "0+2x400"
+      - series: 'sam_http_request_seconds_bucket{job="sam-app", method="POST", route="/api/analyze", le="+Inf"}'
+        values: "0+2x400"
+      - series: 'sam_http_request_seconds_count{job="sam-app", method="POST", route="/api/analyze"}'
+        values: "0+2x400"
+      - series: 'up{job="sam-app", pod="sam-app-0"}'
+        values: "1x400"
+    alert_rule_test:
+      - {eval_time: 6h, alertname: SamAvailabilityBurnFast, exp_alerts: []}
+      - {eval_time: 6h, alertname: SamAvailabilityBurnSlow, exp_alerts: []}
+      - {eval_time: 6h, alertname: SamLatencyBurnFast, exp_alerts: []}
+      - {eval_time: 6h, alertname: SamLatencyBurnSlow, exp_alerts: []}
+      - {eval_time: 6h, alertname: SamDown, exp_alerts: []}
+    promql_expr_test:
+      - expr: sam:http_errors:ratio_rate1h
+        eval_time: 2h
+        exp_samples:
+          - {labels: "sam:http_errors:ratio_rate1h", value: 0}
+      - expr: sam:analysis_slow:ratio_rate1h
+        eval_time: 2h
+        exp_samples:
+          - {labels: "sam:analysis_slow:ratio_rate1h", value: 0}
+
+  - name: probes and /metrics do not count towards availability
+    interval: 1m
+    input_series:
+      - series: 'sam_http_requests_total{job="sam-app", method="GET", route="/readyz", status="503"}'
+        values: "0+5x400"
+      - series: 'sam_http_requests_total{job="sam-app", method="POST", route="/api/analyze", status="200"}'
+        values: "0+2x400"
+    promql_expr_test:
+      - expr: sam:http_errors:ratio_rate1h
+        eval_time: 2h
+        exp_samples:
+          - {labels: "sam:http_errors:ratio_rate1h", value: 0}
+
+  - name: a full outage pages once the 1h window shows it, and stops when it ends
+    interval: 1m
+    input_series:
+      # ten requests a minute for an hour, all fine; then an hour of ten a minute, all 500; then ten percent of requests
+      # keep failing (9 fine, 1 500 a minute): too few to burn fast, but the hour window is still full of the outage
+      - series: 'sam_http_requests_total{job="sam-app", method="POST", route="/api/analyze", status="200"}'
+        values: "0+10x60 600x60 600+9x120"
+      - series: 'sam_http_requests_total{job="sam-app", method="POST", route="/api/analyze", status="500"}'
+        values: "0x60 0+10x60 600+1x120"
+    alert_rule_test:
+      - {eval_time: 65m, alertname: SamAvailabilityBurnFast, exp_alerts: []}  # 5 minutes in: the 5m window is red, the 1h window is not yet
+      - eval_time: 80m
+        alertname: SamAvailabilityBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, slo: availability}
+            exp_annotations:
+              summary: "Availability budget is burning 14.4x too fast (1h and 5m windows)"
+              description: "32.39% of requests failed with a 5xx in the last 1h. At this rate the 30-day budget is gone in about 2 days."
+              runbook: "docs/runbook.md#samavailabilityburnfast"
+      # 130 minutes: the 1h window is still 55 % errors, but the last 5 minutes are 10 %, under the 14.4 % line, so the page stops
+      - {eval_time: 130m, alertname: SamAvailabilityBurnFast, exp_alerts: []}
+
+  - name: a two-minute blip does not page
+    interval: 1m
+    input_series:
+      - series: 'sam_http_requests_total{job="sam-app", method="POST", route="/api/analyze", status="200"}'
+        values: "0+10x100 1000+0x4 1000+10x100"
+      - series: 'sam_http_requests_total{job="sam-app", method="POST", route="/api/analyze", status="500"}'
+        values: "0x100 0+10x4 40x100"
+    alert_rule_test:
+      - {eval_time: 105m, alertname: SamAvailabilityBurnFast, exp_alerts: []}
+      - {eval_time: 105m, alertname: SamAvailabilityBurnSlow, exp_alerts: []}
+
+  - name: too few requests never page, however bad they were
+    # every one of them fails, and one more fails every five minutes up to the evaluation time: both windows are at 100 %
+    interval: 1m
+    input_series:
+      - series: 'sam_http_requests_total{job="sam-app", method="POST", route="/api/analyze", status="500"}'
+        values: "0 0 0 0 0 1 1 1 1 1 2 2 2 2 2 3 3 3 3 3 4 4 4 4 4 5 5 5 5 5 6"
+    alert_rule_test:
+      - {eval_time: 30m, alertname: SamAvailabilityBurnFast, exp_alerts: []}
+
+  - name: slow analyses burn the latency budget
+    interval: 1m
+    input_series:
+      # two analyses a minute, all slower than 30 s from minute 30 on (the le="30.0" bucket stops growing)
+      - series: 'sam_http_request_seconds_bucket{job="sam-app", method="POST", route="/api/analyze", le="30.0"}'
+        values: "0+2x30 60x60"
+      - series: 'sam_http_request_seconds_bucket{job="sam-app", method="POST", route="/api/analyze", le="+Inf"}'
+        values: "0+2x120"
+      - series: 'sam_http_request_seconds_count{job="sam-app", method="POST", route="/api/analyze"}'
+        values: "0+2x120"
+    alert_rule_test:
+      - {eval_time: 33m, alertname: SamLatencyBurnFast, exp_alerts: []}
+      - eval_time: 90m
+        alertname: SamLatencyBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, slo: latency}
+            exp_annotations:
+              summary: "Latency budget is burning 14.4x too fast (1h and 5m windows)"
+              description: "100% of analyses took longer than 30 s in the last 1h. At this rate the 30-day budget is gone in about 2 days."
+              runbook: "docs/runbook.md#samlatencyburnfast"
+
+  - name: a pod that is gone is reported after ten minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="sam-app", pod="sam-app-0"}'
+        values: "1x20 0x40"
+    alert_rule_test:
+      - {eval_time: 25m, alertname: SamDown, exp_alerts: []}
+      - eval_time: 45m
+        alertname: SamDown
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "No healthy sam-app target is being scraped"
+              description: "Prometheus has had no `up == 1` sample for the app for 10 minutes: the pod is not running, not ready, or not being scraped. Scaled to zero on purpose? Then silence this."
+              runbook: "docs/runbook.md#samdown"
+
+  - name: a long wait for the model warns
+    interval: 1m
+    input_series:
+      # every request waits 60-120 s in the queue
+      - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="30.0"}'
+        values: "0x40"
+      - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="60"}'
+        values: "0x40"
+      - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="120"}'
+        values: "0+1x40"
+      - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="+Inf"}'
+        values: "0+1x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SamQueueWaitHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Requests wait more than 30 s for the model"
+              description: "p95 time waiting for the one model has been 1m 56s for 10 minutes. The app serves one image at a time; more replicas, a GPU, or fewer concurrent users."
+              runbook: "docs/runbook.md#samqueuewaithigh"
+
+  - name: two model versions side by side
+    interval: 1m
+    input_series:
+      - series: 'sam_model_info{job="sam-app", pod="a", detector="det v3", decoder="dec v1", damage="none", structural="none", sam="sam-vit-base"}'
+        values: "1x60"
+      - series: 'sam_model_info{job="sam-app", pod="b", detector="det v2", decoder="dec v1", damage="none", structural="none", sam="sam-vit-base"}'
+        values: "1x60"
+    alert_rule_test:
+      - {eval_time: 20m, alertname: SamMixedModelVersions, exp_alerts: []}  # a rollout takes a few minutes; wait it out
+      - eval_time: 45m
+        alertname: SamMixedModelVersions
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Replicas are serving different model versions"
+              description: "More than one combination of detector, decoder, damage and structural models is being served. A rollout or a rollback that was not followed by a restart of every pod leaves this behind."
+              runbook: "docs/runbook.md#sammixedmodelversions"
+
+  - name: memory near the limit, restarts and an OOM kill
+    interval: 1m
+    input_series:
+      # cAdvisor's pod-level series has no container label (k3s has no other); the limit is per container, from kube-state-metrics
+      - series: 'container_memory_working_set_bytes{namespace="sam-app", pod="sam-app-0"}'
+        values: "5900000000x40"
+      - series: 'kube_pod_container_resource_limits{namespace="sam-app", pod="sam-app-0", container="app", resource="memory"}'
+        values: "6442450944x40"
+      - series: 'kube_pod_container_status_restarts_total{namespace="sam-app", pod="sam-app-0", container="app"}'
+        values: "0x20 1x2 2x18"
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="sam-app", pod="sam-app-0", container="app", reason="OOMKilled"}'
+        values: "0x20 1x20"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SamMemoryNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sam-app, pod: sam-app-0}
+            exp_annotations:
+              summary: "The app is above 90 % of its memory limit"
+              description: "Working set is 91.58% of the limit. The kernel kills the pod when it reaches it (6 GiB in infra/app/app.yaml; peak seen on a 1024 px image was 3.3 GiB)."
+              runbook: "docs/runbook.md#sammemorynearlimit"
+      - eval_time: 25m
+        alertname: SamRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sam-app, pod: sam-app-0, container: app}
+            exp_annotations:
+              summary: "The app restarted 2 times in the last hour"
+              description: "Each restart reloads the models (tens of seconds) and drops the request in progress. Look at the previous container's logs and whether it was OOMKilled."
+              runbook: "docs/runbook.md#samrestarting"
+      - eval_time: 25m
+        alertname: SamOOMKilled
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sam-app, pod: sam-app-0, container: app, reason: OOMKilled}
+            exp_annotations:
+              summary: "The app was killed for using too much memory"
+              description: "The last restart was an OOM kill: an image too large for the limit, or a leak. The megapixel histogram on the dashboard shows what was being analysed."
+              runbook: "docs/runbook.md#samoomkilled"
+
+  - name: buildings per image drifting away from last week's mean
+    interval: 10m
+    input_series:
+      # 20 images per interval, 10 buildings each for 7 days, then 2 each for 2 days
+      - series: 'sam_buildings_found_count{job="sam-app"}'
+        values: "0+20x1296"
+      - series: 'sam_buildings_found_sum{job="sam-app"}'
+        values: "0+200x1008 201600+40x288"
+    alert_rule_test:
+      - {eval_time: 7d, alertname: SamDetectionCountDrift, exp_alerts: []}
+      - eval_time: 9d
+        alertname: SamDetectionCountDrift
+        exp_alerts:
+          - exp_labels: {severity: ticket, kind: quality}
+            exp_annotations:
+              summary: "Buildings found per image changed by more than 2x against the last week"
+              description: "Mean detections per image over the last day is 0.26 times the 7-day mean. It does not say which one is wrong: the model, the imagery people upload, or a pipeline change. The weekly `monitor` job compares the inputs."
+              runbook: "docs/runbook.md#samdetectioncountdrift"

@@ -44,7 +44,7 @@ All on data the models never trained on; details, ranges and caveats in [docs/ev
   k3s deployment with measured memory limits, a locked-dependency image, CI (lint, tests with tiny random models, image build).
 - **Evaluation code:** `sam_plat/evaluation.py` (one-to-one matching, pair bootstrap, paired differences), `experiments/evaluate_chain.py`, `damage_cues.py`, `score_structural.py`, `simulate_review.py`.
 - **Operating it:** `/healthz` `/readyz` `/metrics` (Prometheus), request ids and `Server-Timing` on every answer, structured JSON access logs, OpenTelemetry spans (no exporter
-  shipped), pinned model versions, one-command rollback, and a load test. One request is served at a time: p50 2.9 s alone, and waiting grows with the clients; SAM's encoder is 97 % of the compute, and encoding only the windows that hold a box plus an opt-in fp16 encoder cut it by 1.4x to 1.7x on held-out images. See [docs/operations.md](docs/operations.md).
+  shipped), pinned model versions, one-command rollback, and a load test. One request is served at a time: p50 2.9 s alone, and waiting grows with the clients; SAM's encoder is 97 % of the compute, and encoding only the windows that hold a box plus an opt-in fp16 encoder cut it by 1.4x to 1.7x on held-out images. Alerts, a Grafana dashboard and a runbook for those metrics, tested with promtool and run on the local cluster, are in [infra/observability](infra/observability/README.md). See [docs/operations.md](docs/operations.md).
 - **Cloud layer (`infra/aws`):** OpenTofu for VPC, EKS, Karpenter (spot-first CPU pool, optional GPU pool), an encrypted artifact bucket, ECR and least-privilege Pod Identity roles.
   Validated and tested with mocked providers; **never applied** to an AWS account. See [infra/aws/README.md](infra/aws/README.md).
 - **An offline test suite** that runs on a throwaway ZenML store, with tiny random models.
@@ -77,6 +77,7 @@ The before/after damage app needs the xBD models, which need the xBD data (sever
 
 - [docs/evaluation.md](docs/evaluation.md): what the measurements taught
 - [docs/operations.md](docs/operations.md): metrics, logs, tracing, version pinning and rollback, the load test, what is missing
+- [docs/runbook.md](docs/runbook.md): one section per alert: what it means, what to look at, what usually fixes it
 - [docs/model-cards.md](docs/model-cards.md): each served model: use, data, scores, failures
 - [docs/data-and-licenses.md](docs/data-and-licenses.md): data sources, licences, what follows for the weights
 - [docs/manual.md](docs/manual.md): the full reference: every pipeline, config and result

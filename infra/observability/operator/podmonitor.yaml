@@ -1,0 +1,16 @@
+# Tells the Prometheus Operator to scrape the app's /metrics. `jobLabel: app` makes the job label the value of the pod's
+# `app` label, "sam-app", which is what every rule and dashboard panel selects on.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: sam-app
+  namespace: sam-app
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: sam-plat
+spec:
+  jobLabel: app
+  selector:
+    matchLabels: {app: sam-app}
+  podMetricsEndpoints:
+    - {port: http, path: /metrics, interval: 30s, scrapeTimeout: 10s}

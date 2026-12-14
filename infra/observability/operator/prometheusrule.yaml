@@ -1,0 +1,305 @@
+# Generated from ../rules/sam.rules.yaml by render_prometheusrule.py; edit the rule file, not this one.
+# `release: kube-prometheus-stack` is the label that chart's Prometheus selects rules by. Another install may select by
+# something else: match its `ruleSelector`.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sam-app
+  namespace: sam-app
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: sam-plat
+spec:
+  groups:
+  - name: sam.sli
+    interval: 1m
+    rules:
+    - record: sam:http_errors:ratio_rate5m
+      expr: |
+        (sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics",status=~"5.."}[5m])) or vector(0))
+        /
+        sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[5m]))
+    - record: sam:http_errors:ratio_rate30m
+      expr: |
+        (sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics",status=~"5.."}[30m])) or vector(0))
+        /
+        sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[30m]))
+    - record: sam:http_errors:ratio_rate1h
+      expr: |
+        (sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics",status=~"5.."}[1h])) or vector(0))
+        /
+        sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[1h]))
+    - record: sam:http_errors:ratio_rate2h
+      expr: |
+        (sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics",status=~"5.."}[2h])) or vector(0))
+        /
+        sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[2h]))
+    - record: sam:http_errors:ratio_rate6h
+      expr: |
+        (sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics",status=~"5.."}[6h])) or vector(0))
+        /
+        sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[6h]))
+    - record: sam:http_errors:ratio_rate1d
+      expr: |
+        (sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics",status=~"5.."}[1d])) or vector(0))
+        /
+        sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[1d]))
+    - record: sam:http_errors:ratio_rate3d
+      expr: |
+        (sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics",status=~"5.."}[3d])) or vector(0))
+        /
+        sum(rate(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[3d]))
+    - record: sam:analysis_slow:ratio_rate5m
+      expr: |
+        1 -
+          sum(rate(sam_http_request_seconds_bucket{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare",le="30.0"}[5m]))
+          /
+          sum(rate(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[5m]))
+    - record: sam:analysis_slow:ratio_rate30m
+      expr: |
+        1 -
+          sum(rate(sam_http_request_seconds_bucket{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare",le="30.0"}[30m]))
+          /
+          sum(rate(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[30m]))
+    - record: sam:analysis_slow:ratio_rate1h
+      expr: |
+        1 -
+          sum(rate(sam_http_request_seconds_bucket{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare",le="30.0"}[1h]))
+          /
+          sum(rate(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[1h]))
+    - record: sam:analysis_slow:ratio_rate2h
+      expr: |
+        1 -
+          sum(rate(sam_http_request_seconds_bucket{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare",le="30.0"}[2h]))
+          /
+          sum(rate(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[2h]))
+    - record: sam:analysis_slow:ratio_rate6h
+      expr: |
+        1 -
+          sum(rate(sam_http_request_seconds_bucket{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare",le="30.0"}[6h]))
+          /
+          sum(rate(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[6h]))
+    - record: sam:analysis_slow:ratio_rate1d
+      expr: |
+        1 -
+          sum(rate(sam_http_request_seconds_bucket{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare",le="30.0"}[1d]))
+          /
+          sum(rate(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[1d]))
+    - record: sam:analysis_slow:ratio_rate3d
+      expr: |
+        1 -
+          sum(rate(sam_http_request_seconds_bucket{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare",le="30.0"}[3d]))
+          /
+          sum(rate(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[3d]))
+    - record: sam:buildings_per_image:mean1d
+      expr: |
+        sum(rate(sam_buildings_found_sum{job="sam-app"}[1d])) / sum(rate(sam_buildings_found_count{job="sam-app"}[1d]))
+    - record: sam:buildings_per_image:mean7d
+      expr: |
+        sum(rate(sam_buildings_found_sum{job="sam-app"}[7d])) / sum(rate(sam_buildings_found_count{job="sam-app"}[7d]))
+  - name: sam.slo
+    rules:
+    - alert: SamAvailabilityBurnFast
+      expr: |
+        sam:http_errors:ratio_rate1h > 0.144
+        and
+        sam:http_errors:ratio_rate5m > 0.144
+        and
+        sum(increase(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[1h])) >= 10
+      labels:
+        severity: page
+        slo: availability
+      annotations:
+        summary: Availability budget is burning 14.4x too fast (1h and 5m windows)
+        description: '{{ $value | humanizePercentage }} of requests failed with a 5xx in the last 1h. At this rate the 30-day budget is gone in about 2 days.'
+        runbook: docs/runbook.md#samavailabilityburnfast
+    - alert: SamAvailabilityBurnSlow
+      expr: |
+        sam:http_errors:ratio_rate6h > 0.06
+        and
+        sam:http_errors:ratio_rate30m > 0.06
+        and
+        sum(increase(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[6h])) >= 20
+      labels:
+        severity: page
+        slo: availability
+      annotations:
+        summary: Availability budget is burning 6x too fast (6h and 30m windows)
+        description: '{{ $value | humanizePercentage }} of requests failed with a 5xx in the last 6h. At this rate the 30-day budget is gone in 5 days.'
+        runbook: docs/runbook.md#samavailabilityburnslow
+    - alert: SamAvailabilityBurnSteady
+      expr: |
+        sam:http_errors:ratio_rate1d > 0.03
+        and
+        sam:http_errors:ratio_rate2h > 0.03
+        and
+        sum(increase(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[1d])) >= 30
+      labels:
+        severity: ticket
+        slo: availability
+      annotations:
+        summary: Availability budget is burning 3x too fast (1d and 2h windows)
+        description: '{{ $value | humanizePercentage }} of requests failed with a 5xx in the last 1d. At this rate the 30-day budget is gone in 10 days.'
+        runbook: docs/runbook.md#samavailabilityburnsteady
+    - alert: SamAvailabilityBurnDrip
+      expr: |
+        sam:http_errors:ratio_rate3d > 0.01
+        and
+        sam:http_errors:ratio_rate6h > 0.01
+        and
+        sum(increase(sam_http_requests_total{job="sam-app",route!~"/healthz|/readyz|/metrics"}[3d])) >= 50
+      labels:
+        severity: ticket
+        slo: availability
+      annotations:
+        summary: Availability budget is burning 1x too fast (3d and 6h windows)
+        description: '{{ $value | humanizePercentage }} of requests failed with a 5xx in the last 3d. At this rate the 30-day budget is gone in 30 days.'
+        runbook: docs/runbook.md#samavailabilityburndrip
+    - alert: SamLatencyBurnFast
+      expr: |
+        sam:analysis_slow:ratio_rate1h > 0.72
+        and
+        sam:analysis_slow:ratio_rate5m > 0.72
+        and
+        sum(increase(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[1h])) >= 10
+      labels:
+        severity: page
+        slo: latency
+      annotations:
+        summary: Latency budget is burning 14.4x too fast (1h and 5m windows)
+        description: '{{ $value | humanizePercentage }} of analyses took longer than 30 s in the last 1h. At this rate the 30-day budget is gone in about 2 days.'
+        runbook: docs/runbook.md#samlatencyburnfast
+    - alert: SamLatencyBurnSlow
+      expr: |
+        sam:analysis_slow:ratio_rate6h > 0.3
+        and
+        sam:analysis_slow:ratio_rate30m > 0.3
+        and
+        sum(increase(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[6h])) >= 20
+      labels:
+        severity: page
+        slo: latency
+      annotations:
+        summary: Latency budget is burning 6x too fast (6h and 30m windows)
+        description: '{{ $value | humanizePercentage }} of analyses took longer than 30 s in the last 6h. At this rate the 30-day budget is gone in 5 days.'
+        runbook: docs/runbook.md#samlatencyburnslow
+    - alert: SamLatencyBurnSteady
+      expr: |
+        sam:analysis_slow:ratio_rate1d > 0.15
+        and
+        sam:analysis_slow:ratio_rate2h > 0.15
+        and
+        sum(increase(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[1d])) >= 30
+      labels:
+        severity: ticket
+        slo: latency
+      annotations:
+        summary: Latency budget is burning 3x too fast (1d and 2h windows)
+        description: '{{ $value | humanizePercentage }} of analyses took longer than 30 s in the last 1d. At this rate the 30-day budget is gone in 10 days.'
+        runbook: docs/runbook.md#samlatencyburnsteady
+    - alert: SamLatencyBurnDrip
+      expr: |
+        sam:analysis_slow:ratio_rate3d > 0.05
+        and
+        sam:analysis_slow:ratio_rate6h > 0.05
+        and
+        sum(increase(sam_http_request_seconds_count{job="sam-app",route=~"/api/analyze|/api/samples/\\{index\\}/analyze|/api/pairs/\\{index\\}/\\{side\\}/analyze|/api/compare"}[3d])) >= 50
+      labels:
+        severity: ticket
+        slo: latency
+      annotations:
+        summary: Latency budget is burning 1x too fast (3d and 6h windows)
+        description: '{{ $value | humanizePercentage }} of analyses took longer than 30 s in the last 3d. At this rate the 30-day budget is gone in 30 days.'
+        runbook: docs/runbook.md#samlatencyburndrip
+  - name: sam.service
+    rules:
+    - alert: SamDown
+      expr: |
+        absent(up{job="sam-app"} == 1)
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: No healthy sam-app target is being scraped
+        description: 'Prometheus has had no `up == 1` sample for the app for 10 minutes: the pod is not running, not ready, or not being scraped. Scaled to zero on purpose? Then silence this.'
+        runbook: docs/runbook.md#samdown
+    - alert: SamQueueWaitHigh
+      expr: |
+        histogram_quantile(0.95, sum by (le) (rate(sam_stage_seconds_bucket{job="sam-app",stage="queue"}[10m]))) > 30
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: Requests wait more than 30 s for the model
+        description: p95 time waiting for the one model has been {{ $value | humanizeDuration }} for 10 minutes. The app serves one image at a time; more replicas, a GPU, or fewer concurrent users.
+        runbook: docs/runbook.md#samqueuewaithigh
+    - alert: SamModelSaturated
+      expr: |
+        avg_over_time(sam_model_busy{job="sam-app"}[30m]) > 0.9
+      for: 30m
+      labels:
+        severity: ticket
+      annotations:
+        summary: The model has been busy more than 90 % of the time for 30 minutes
+        description: One replica is the capacity limit (a pod handles one image at a time). Not an outage yet, but there is no headroom.
+        runbook: docs/runbook.md#sammodelsaturated
+    - alert: SamMixedModelVersions
+      expr: |
+        count(count by (detector, decoder, damage, structural, sam) (sam_model_info{job="sam-app"})) > 1
+      for: 30m
+      labels:
+        severity: warning
+      annotations:
+        summary: Replicas are serving different model versions
+        description: More than one combination of detector, decoder, damage and structural models is being served. A rollout or a rollback that was not followed by a restart of every pod leaves this behind.
+        runbook: docs/runbook.md#sammixedmodelversions
+    - alert: SamMemoryNearLimit
+      expr: |
+        max by (namespace, pod) (container_memory_working_set_bytes{namespace="sam-app", container=""})
+        / on (namespace, pod)
+        max by (namespace, pod) (kube_pod_container_resource_limits{namespace="sam-app", container="app", resource="memory"})
+        > 0.9
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: The app is above 90 % of its memory limit
+        description: Working set is {{ $value | humanizePercentage }} of the limit. The kernel kills the pod when it reaches it (6 GiB in infra/app/app.yaml; peak seen on a 1024 px image was 3.3 GiB).
+        runbook: docs/runbook.md#sammemorynearlimit
+    - alert: SamRestarting
+      expr: |
+        increase(kube_pod_container_status_restarts_total{namespace="sam-app", container="app"}[1h]) >= 2
+      labels:
+        severity: warning
+      annotations:
+        summary: The app restarted {{ $value }} times in the last hour
+        description: Each restart reloads the models (tens of seconds) and drops the request in progress. Look at the previous container's logs and whether it was OOMKilled.
+        runbook: docs/runbook.md#samrestarting
+    - alert: SamOOMKilled
+      expr: |
+        kube_pod_container_status_last_terminated_reason{namespace="sam-app", container="app", reason="OOMKilled"} == 1
+        and on (namespace, pod, container)
+        increase(kube_pod_container_status_restarts_total{namespace="sam-app", container="app"}[15m]) > 0
+      labels:
+        severity: warning
+      annotations:
+        summary: The app was killed for using too much memory
+        description: 'The last restart was an OOM kill: an image too large for the limit, or a leak. The megapixel histogram on the dashboard shows what was being analysed.'
+        runbook: docs/runbook.md#samoomkilled
+    - alert: SamDetectionCountDrift
+      expr: |
+        (
+          sam:buildings_per_image:mean1d / sam:buildings_per_image:mean7d < 0.5
+          or
+          sam:buildings_per_image:mean1d / sam:buildings_per_image:mean7d > 2
+        )
+        and
+        sum(increase(sam_buildings_found_count{job="sam-app"}[1d])) >= 30
+      for: 3h
+      labels:
+        severity: ticket
+        kind: quality
+      annotations:
+        summary: Buildings found per image changed by more than 2x against the last week
+        description: 'Mean detections per image over the last day is {{ $value | printf "%.2f" }} times the 7-day mean. It does not say which one is wrong: the model, the imagery people upload, or a pipeline change. The weekly `monitor` job compares the inputs.'
+        runbook: docs/runbook.md#samdetectioncountdrift
