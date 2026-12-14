@@ -40,13 +40,15 @@ def test_the_built_in_samples_and_pairs_are_logged_as_samples_not_as_use(segment
     assert [r["source"] for r in log.rows(source="sample")] == ["sample", "sample"]
 
 
-def test_a_failure_to_log_does_not_break_the_analysis(segmenter, tmp_path, monkeypatch, capsys):  # noqa: F811
+def test_a_failure_to_log_does_not_break_the_analysis(segmenter, tmp_path, monkeypatch, caplog):  # noqa: F811
     log = Log(tmp_path / "m")
     monkeypatch.setattr(log, "append", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     client = client_for(segmenter, log)
-    answer = client.post("/api/analyze", content=png(photo(200, 100)))
+    with caplog.at_level("WARNING", logger="sam_plat"):
+        answer = client.post("/api/analyze", content=png(photo(200, 100)))
     assert answer.status_code == 200 and answer.json()["id"]
-    assert "not logged (disk full)" in capsys.readouterr().out
+    warning = next(r for r in caplog.records if r.getMessage() == "monitoring: not logged")
+    assert warning.fields["error"] == "disk full" and warning.fields["request_id"]  # the log line says which request it was
 
 
 def test_with_monitoring_off_nothing_is_written_and_info_says_so(segmenter, tmp_path):  # noqa: F811

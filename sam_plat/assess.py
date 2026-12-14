@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from sam_plat import change, damage, vector
+from sam_plat import change, damage, telemetry, vector
 from sam_plat.feedback import contains
 from sam_plat.segment import Analysis, Instance
 
@@ -184,15 +184,17 @@ def assess(
         )
     found_before, found_after = instances(before, threshold), instances(after, threshold)
     if found_before:
-        crops = np.stack([damage.crop_pair(before.image, after.image, item.box, classifier.crop, footprint=item) for item in found_before])
-        proba = damage.predict_proba(classifier, crops)
+        with telemetry.stage("classify"):
+            crops = np.stack([damage.crop_pair(before.image, after.image, item.box, classifier.crop, footprint=item) for item in found_before])
+            proba = damage.predict_proba(classifier, crops)
     else:
         proba = np.zeros((0, len(damage.LEVELS)))
     roofs = None
     if structural is not None:
         if found_before:
-            crops = np.stack([damage.crop_pair(before.image, after.image, item.box, structural.crop, footprint=item) for item in found_before])
-            roofs = damage.predict_proba(structural, crops)
+            with telemetry.stage("classify_structural"):
+                crops = np.stack([damage.crop_pair(before.image, after.image, item.box, structural.crop, footprint=item) for item in found_before])
+                roofs = damage.predict_proba(structural, crops)
         else:
             roofs = np.zeros((0, len(damage.LEVELS)))
     width, height = before.image.size

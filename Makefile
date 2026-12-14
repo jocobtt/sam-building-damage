@@ -9,7 +9,7 @@ ZENML_NAMESPACE := $(call platform,ZENML_NAMESPACE)
 STACK_LOCAL     := $(call platform,STACK_LOCAL)
 STACK_K8S       := $(call platform,STACK_K8S)
 
-.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge
+.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  \033[1m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -77,6 +77,29 @@ app-damage: ## the app with the before/after damage mode, on the xBD models: fin
 
 monitor: ## is the app being used on images unlike the detector's data? reads .local/monitor, reports input and detection drift (configs/monitor.yaml)
 	uv run python run.py monitor --stack $(STACK_LOCAL)
+
+URL ?= http://127.0.0.1:$(PORT)
+CONC ?= 1 2 4
+N ?= 8
+load-test: ## latency percentiles, throughput and queueing of a running app (URL=, CONC="1 2 4", N=8 requests per level)
+	uv run python experiments/load_test.py --url $(URL) --concurrency $(CONC) --requests $(N)
+
+encode-profile: ## where the encode time goes, and what fp16 or batching do to it and to the masks (needs the xBD pairs and the SAM weights)
+	uv run python experiments/profile_encode.py
+
+encode-savings: ## lazy window encoding and the fp16 encoder on real images with the registered models
+	uv run python experiments/encode_savings.py
+
+lifecycle-demo: sync ## train, gate, serve, observe, review, retrain, gate, restart, roll back: offline, synthetic data, about 10 s
+	uv run python experiments/lifecycle_demo.py
+
+registry-list: ## versions of a registry model with their stage and whether they passed their gate (MODEL=)
+	@test -n "$(MODEL)" || { echo "MODEL=<registry name> is required"; exit 1; }
+	uv run python -m sam_plat.registry list $(MODEL)
+
+rollback: ## production back to the last version that passed its gate (MODEL=, TO=N for a specific one, DRY=1 to preview)
+	@test -n "$(MODEL)" || { echo "MODEL=<registry name> is required"; exit 1; }
+	uv run python -m sam_plat.registry rollback $(MODEL) $(if $(TO),--to $(TO)) $(if $(DRY),--dry-run)
 
 retrain-check: ## is a retrain worth starting? reads the reviews, the gates and the last attempt; changes nothing
 	uv run python experiments/retrain_check.py

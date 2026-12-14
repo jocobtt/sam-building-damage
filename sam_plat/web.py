@@ -5,13 +5,24 @@
         --damage building-damage-xbd-context-e4          # adds the before/after mode
 
 Loads the `production` version of each model from the ZenML registry (the stack you last
-activated), so a newly promoted model is what the next start serves. Listens on localhost only.
+activated), so a newly promoted model is what the next start serves. Name a model as `name:3` to pin
+version 3 (or `name:staging` for a stage): a restart then serves the same thing whatever was promoted since.
+Listens on localhost only.
+
+For whoever runs it: `/healthz` (alive), `/readyz` (models loaded, what they are) and `/metrics` (Prometheus text:
+request rates and latencies by route, time spent in each stage, queueing for the one model, corrections made, the
+models being served). Each request has an id (`X-Request-ID`, honoured if you send one) and a `Server-Timing` header with
+its stage breakdown; logs are one JSON object per line with `--log-format json`. See docs/operations.md.
 """
 
 import argparse
 import collections
+import contextlib
 import io
 import json
+import logging
+import os
+import sys
 import threading
 import time
 import uuid
@@ -25,12 +36,15 @@ from sam_plat import damage
 from sam_plat import damage_feedback
 from sam_plat import feedback as feedbacks
 from sam_plat import monitoring
+from sam_plat import telemetry
 from sam_plat import vector
 from sam_plat.segment import FLOOR, MAX_SIDE, Instance, Segmenter
 
 PAGE = Path(__file__).with_name("web.html")
 MAX_UPLOAD = 40 * 1024 * 1024
 KEEP_IMAGES = 4  # analyses held in memory (each keeps one SAM embedding per window)
+MODEL_KEYS = ("detector", "decoder", "damage", "structural")
+PROBES = ("/healthz", "/readyz", "/metrics")  # counted, but not written to the access log: they run every few seconds
 OVERLAY = (255, 40, 140)  # mask colour, picked to stand out on roofs, roads and trees
 
 
@@ -88,6 +102,62 @@ def create_app(
 
     app = FastAPI(title="Building finder", docs_url=None, redoc_url=None)
     lock = threading.RLock()  # one model, one accelerator: requests take turns
+
+    registry = telemetry.Registry()
+    requests_total = registry.counter("sam_http_requests_total", "HTTP requests by method, route template and status.", ["method", "route", "status"])
+    request_seconds = registry.histogram("sam_http_request_seconds", "Time to answer a request, by method and route template.", ["method", "route"])
+    in_flight = registry.gauge("sam_http_requests_in_flight", "Requests being handled right now (some may be queued for the model).")
+    stage_seconds = registry.histogram("sam_stage_seconds", "Time spent in each stage of the work; `queue` is waiting for the one model.", ["stage"])
+    busy = registry.gauge("sam_model_busy", "1 while a request holds the model, else 0.")
+    analyses_total = registry.counter("sam_analyses_total", "Images analysed by the finder, by where the image came from.", ["source"])
+    buildings_found = registry.histogram("sam_buildings_found", "Buildings found per analysed image at the model's default confidence.", buckets=telemetry.COUNT_BUCKETS)
+    megapixels = registry.histogram("sam_image_megapixels", "Size of analysed images in megapixels.", buckets=(0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32))
+    corrections = registry.counter("sam_corrections_total", "Corrections and reviews saved, by kind.", ["kind"])
+    served = registry.gauge("sam_model_info", "The models being served (the value is always 1).", list(MODEL_KEYS) + ["sam"])
+    served.set(1, sam=str(info.get("sam") or "none"), **{k: str(info.get(k) or "none") for k in MODEL_KEYS})
+    started = registry.gauge("sam_start_time_seconds", "Unix time the app started.")
+    started.set(time.time())
+    memory = registry.gauge("sam_process_peak_memory_bytes", "Peak resident memory of the process so far.")
+
+    def peak_memory() -> None:
+        try:
+            import resource
+
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            memory.set(peak if sys.platform == "darwin" else peak * 1024)  # macOS reports bytes, Linux kilobytes
+        except ImportError:  # no `resource` module on this platform
+            pass
+
+    registry.collect(peak_memory)
+
+    holder = threading.local()  # how many times this thread holds the lock (it is re-entrant)
+
+    @contextlib.contextmanager
+    def exclusive() -> Any:
+        """Hold the model. The wait is the `queue` stage, so a slow request can be told apart from a busy server."""
+        depth = getattr(holder, "depth", 0)
+        if depth == 0:
+            with telemetry.stage("queue"):
+                lock.acquire()
+            busy.set(1)
+        else:
+            lock.acquire()
+        holder.depth = depth + 1
+        try:
+            yield
+        finally:
+            holder.depth = depth
+            if depth == 0:
+                busy.set(0)
+            lock.release()
+
+    def append_event(kind: str, *args: Any, **fields: Any) -> Any:
+        """Write a feedback event, count it, and tie it to the request that made it (so a correction can be found in the logs)."""
+        corrections.inc(kind=kind)
+        request = telemetry.current.get()
+        if request is not None:
+            fields.setdefault("request_id", request.id)
+        return feedback.append(kind, *args, **fields)
     analyses: "collections.OrderedDict[str, Any]" = collections.OrderedDict()
     masks: Dict[tuple, tuple] = {}  # (image, threshold, style) -> (PNG, share of pixels that are building)
 
@@ -110,7 +180,7 @@ def create_app(
 
     def shown(key: str, threshold: float) -> Any:
         """The buildings on screen: the model's at this confidence, minus removed, plus drawn in."""
-        with lock:
+        with exclusive():
             return edits.get(key, feedbacks.Edits()).apply(instances(analyses[key], threshold))
 
     def changed(key: str) -> None:
@@ -138,21 +208,27 @@ def create_app(
             threshold = float(info.get("threshold") or 0.5)
             monitor.append(source, str(info.get("detector")), threshold, monitoring.profile(analysis.image, analysis.boxes, analysis.scores, threshold))
         except Exception as error:  # a full disk or a bad number must not cost anyone their result
-            print(f"monitoring: not logged ({error})")
+            telemetry.event(logging.WARNING, "monitoring: not logged", error=str(error))
 
     def analyze_image(data: bytes, source: str = "upload") -> Dict[str, Any]:
         try:
-            image = Image.open(io.BytesIO(data))
-            image.load()
+            with telemetry.stage("decode_image"):
+                image = Image.open(io.BytesIO(data))
+                image.load()
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
             raise HTTPException(400, f"not an image I can read: {error}")
         if max(image.size) > MAX_SIDE:
             raise HTTPException(413, f"image is {image.size[0]}x{image.size[1]}; the longest side is limited to {MAX_SIDE}px")
         georef = vector.georeference(image)
         start = time.time()
-        with lock:
+        with exclusive():
             analysis = segmenter.analyze(image)
+            # Encode now what the first view will need (so the overlay is quick), and skip windows with nothing to show.
+            segmenter.ensure_for(analysis, float(info.get("threshold") or 0.5))
         analysis.georef = georef
+        analyses_total.inc(source=source)
+        megapixels.observe(image.size[0] * image.size[1] / 1e6)
+        buildings_found.observe(analysis.count(float(info.get("threshold") or 0.5)))
         record(analysis, source)
         key = uuid.uuid4().hex
         remember(key, analysis)
@@ -169,6 +245,53 @@ def create_app(
                 for box, score in zip(analysis.boxes, analysis.scores)
             ],
         }
+
+    @app.middleware("http")
+    async def observe(request: Request, call_next: Any) -> Any:
+        headers = {name.lower(): value for name, value in request.headers.items()}
+        context = telemetry.begin(headers, stage_seconds)
+        in_flight.inc()
+        start = time.perf_counter()
+        status, route = 500, "unmatched"  # an unhandled error is a 500; paths that match nothing share one label
+        try:
+            with telemetry.server_span(headers, context) as finish:
+                try:
+                    response = await call_next(request)
+                    status = response.status_code
+                finally:
+                    matched = request.scope.get("route")
+                    route = getattr(matched, "path", None) or "unmatched"
+                    finish(request.method, route, status)
+            response.headers["X-Request-ID"] = context.id
+            timing = context.server_timing()
+            if timing:
+                response.headers["Server-Timing"] = timing
+            return response
+        finally:
+            took = time.perf_counter() - start
+            in_flight.dec()
+            requests_total.inc(method=request.method, route=route, status=status)
+            request_seconds.observe(took, method=request.method, route=route)
+            if route not in PROBES:
+                telemetry.event(
+                    logging.WARNING if status >= 500 else logging.INFO, "request",
+                    method=request.method, route=route, status=status, duration_ms=round(took * 1000, 1),
+                    stages={name: round(value * 1000, 1) for name, value in context.stages.items()},
+                )  # fmt: skip
+
+    @app.get("/healthz")
+    async def healthz() -> Dict[str, str]:
+        """Alive. Touches nothing, so it answers even while the model is busy with a long analysis."""
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readyz() -> Dict[str, Any]:
+        """Ready: the models are loaded (the app does not start listening before they are). Says which ones."""
+        return {"status": "ready", "models": {k: info.get(k) for k in (*MODEL_KEYS, "sam")}, "busy": bool(busy.value())}
+
+    @app.get("/metrics")
+    async def metrics() -> Response:
+        return Response(registry.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
@@ -215,7 +338,7 @@ def create_app(
         cache_key = (key, round(threshold, 3), style)
         if cache_key not in masks:
             count = None  # only known when people have edited this image (the detector's own count is on the client)
-            with lock:
+            with exclusive():
                 if key in edits and not edits[key].empty:
                     items = shown(key, threshold)
                     found, count = building_union(analyses[key].image.size, items), len(items)
@@ -251,7 +374,7 @@ def create_app(
         held_image(key)
         threshold = min(max(request.threshold, FLOOR), 1.0)
         mine = edits.setdefault(key, feedbacks.Edits())
-        with lock:
+        with exclusive():
             item = mine.hit(instances(analyses[key], threshold), int(request.x), int(request.y))
             if item is None:
                 return {"hit": False, **edit_state(key, threshold)}
@@ -260,9 +383,9 @@ def create_app(
         if feedback is not None:
             image = feedback.save_image(analyses[key].image)
             if dropped is not None:  # a building the person drew in: taking it back, not a model mistake
-                feedback.append("undo", image=image, of=dropped, model=model_info())
+                append_event("undo", image=image, of=dropped, model=model_info())
             else:
-                feedback.append("reject", image=image, box=list(item.box), score=item.score, threshold=threshold, model=model_info())
+                append_event("reject", image=image, box=list(item.box), score=item.score, threshold=threshold, model=model_info())
         return {"hit": True, "box": list(item.box), **edit_state(key, threshold)}
 
     @app.post("/api/analyze/{key}/add")
@@ -272,7 +395,7 @@ def create_app(
         if len(request.box) != 4:
             raise HTTPException(400, "box is [x0, y0, x1, y1]")
         threshold = min(max(request.threshold, FLOOR), 1.0)
-        with lock:
+        with exclusive():
             item = segmenter.instance_from_box(analyses[key], tuple(request.box))
         if item is None:
             raise HTTPException(400, "SAM found nothing inside that box; draw it a little larger, around the whole roof")
@@ -282,7 +405,7 @@ def create_app(
         if feedback is not None:
             image = feedback.save_image(analyses[key].image)
             feedback.save_mask("added", event, item.mask)
-            feedback.append("add", event, image=image, box=[round(v, 1) for v in request.box], result=list(item.box), area=item.area, x0=item.x0, y0=item.y0, threshold=threshold, model=model_info())
+            append_event("add", event, image=image, box=[round(v, 1) for v in request.box], result=list(item.box), area=item.area, x0=item.x0, y0=item.y0, threshold=threshold, model=model_info())
         return {"box": list(item.box), **edit_state(key, threshold)}
 
     @app.post("/api/analyze/{key}/undo")
@@ -293,7 +416,7 @@ def create_app(
         if undone is not None:
             changed(key)
             if feedback is not None:
-                feedback.append("undo", image=feedback.save_image(analyses[key].image), of=undone[0], model=model_info())
+                append_event("undo", image=feedback.save_image(analyses[key].image), of=undone[0], model=model_info())
         return {"undone": undone is not None, **edit_state(key, threshold)}
 
     @app.post("/api/analyze/{key}/review")
@@ -304,7 +427,7 @@ def create_app(
         held_image(key)
         threshold = min(max(request.threshold, FLOOR), 1.0)
         mine = edits.setdefault(key, feedbacks.Edits())
-        with lock:
+        with exclusive():
             offered = instances(analyses[key], threshold)
             final = mine.apply(offered)
             union = building_union(analyses[key].image.size, final)
@@ -314,7 +437,7 @@ def create_app(
         ]
         event = uuid.uuid4().hex
         feedback.save_mask("reviews", event, union)
-        feedback.append(
+        append_event(
             "review", event, image=feedback.save_image(analyses[key].image), threshold=threshold, model=model_info(),
             size=list(analyses[key].image.size), buildings=verdicts,
             added=[{"box": list(i.box), "area": i.area} for i in mine.added.values()],
@@ -360,7 +483,7 @@ def create_app(
         start = time.time()
         try:
             pair = (request.before, request.after)
-            with lock:
+            with exclusive():
                 result = assessing.assess(
                     analyses[request.before], analyses[request.after], threshold, classifier, instances,
                     grades.setdefault(pair, assessing.Corrections()), structural,
@@ -402,7 +525,7 @@ def create_app(
         result.corrections.set(item.box, request.level)
         if feedback is not None:
             before, after = pair_of[key]
-            feedback.append(
+            append_event(
                 "relabel", before=feedback.save_image(analyses[before].image), after=feedback.save_image(analyses[after].image),
                 box=list(item.box), predicted=predicted, level=request.level, probabilities=[round(float(p), 4) for p in result.proba[index]],
                 model=model_info(),
@@ -415,7 +538,7 @@ def create_app(
         box = result.corrections.undo()
         if box is not None and feedback is not None:
             before, after = pair_of[key]
-            feedback.append(
+            append_event(
                 "undo", before=feedbacks.image_id(analyses[before].image), after=feedbacks.image_id(analyses[after].image),
                 box=list(box), model=model_info(),
             )  # fmt: skip
@@ -431,7 +554,7 @@ def create_app(
         levels = [int(v) for v in result.levels]
         event = uuid.uuid4().hex
         feedback.save_labels("damage-labels", event, damage_feedback.label_mask(result.shape, list(zip(result.before, levels))))
-        feedback.append(
+        append_event(
             "damage_review", event, before=feedback.save_image(analyses[before].image), after=feedback.save_image(analyses[after].image),
             threshold=result.threshold, model=model_info(), size=[result.shape[1], result.shape[0]],
             buildings=[
@@ -466,7 +589,7 @@ def create_app(
         if key not in analyses:
             raise HTTPException(404, "that image is no longer held; upload it again")
         threshold = min(max(threshold, FLOOR), 1.0)
-        with lock:
+        with exclusive():
             found = shown(key, threshold)
         body = json.dumps(vector.to_geojson(found, analyses[key].georef))
         return Response(body, media_type="application/geo+json", headers={"Content-Disposition": 'attachment; filename="buildings.geojson"'})
@@ -474,18 +597,36 @@ def create_app(
     return app
 
 
-def registered(name: str, artifact: str) -> tuple:
-    """(the named weights artifact, run metadata, version number) of a registry model's production version."""
+def split_spec(spec: str) -> tuple:
+    """'name' -> (name, 'production'); 'name:3' -> (name, 3); 'name:staging' -> (name, 'staging')."""
+    name, _, ref = spec.partition(":")
+    if not name:
+        raise SystemExit(f"'{spec}' names no model")
+    return name, (int(ref) if ref.isdigit() else ref) if ref else "production"
+
+
+def registered(spec: str, artifact: str) -> tuple:
+    """(the named weights artifact, run metadata, version number) of a registry model: its production version, or the
+    one pinned as `name:3` / `name:stage`."""
     from zenml.client import Client
 
+    name, ref = split_spec(spec)
     try:
-        version = Client().get_model_version(name, "production")
+        version = Client().get_model_version(name, ref)
     except KeyError:
-        raise SystemExit(f"'{name}' has no production version. Train it first (`make train-detector-local`, `make train-local`).")
+        if ref == "production":
+            raise SystemExit(f"'{name}' has no production version. Train it first (`make train-detector-local`, `make train-local`).")
+        raise SystemExit(f"'{name}' has no version {ref!r}. `python -m sam_plat.registry list {name}` shows what exists.")
     found = version.get_artifact(artifact)
     if found is None:
         raise SystemExit(f"version {version.number} of '{name}' has no '{artifact}' artifact")
     return found.load(), version.run_metadata, version.number
+
+
+def served_label(spec: str, number: int) -> str:
+    """'name v3', or 'name v3 (pinned)' when the version was asked for rather than whatever is production."""
+    name, ref = split_spec(spec)
+    return f"{name} v{number}" + ("" if ref == "production" else " (pinned)")
 
 
 def sample_reader(path: str, split: str, count: int, class_id: int = 255) -> tuple:
@@ -534,6 +675,29 @@ def pair_reader(path: str, split: str, count: int) -> tuple:
     return (lambda i, side: data[chosen[i]][column[side]]), len(chosen)
 
 
+def serve_in_background(app: Any, host: str = "127.0.0.1", port: int = 0) -> tuple:
+    """Run `app` on a thread and return (its base URL, a function that stops it). Port 0 picks a free one.
+
+    For demos and tests that want a real socket (a load test, a client in another process) instead of an in-process client.
+    """
+    import uvicorn
+
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 30
+    while not server.started:
+        if not thread.is_alive() or time.time() > deadline:
+            raise RuntimeError("the server did not start")
+        time.sleep(0.02)
+
+    def stop() -> None:
+        server.should_exit = True
+        thread.join(timeout=30)
+
+    return f"http://{host}:{server.servers[0].sockets[0].getsockname()[1]}", stop
+
+
 def main() -> None:
     import uvicorn
 
@@ -554,18 +718,23 @@ def main() -> None:
     parser.add_argument("--monitor", default=".local/monitor", help="folder for the per-image numbers behind drift monitoring (never the images)")
     parser.add_argument("--no-monitor", action="store_true", help="don't log anything about uploaded images")
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--encoder-precision", choices=("fp32", "fp16"), default=os.environ.get("SAM_ENCODER_PRECISION", "fp32"), help="fp16 runs SAM's image encoder in half precision on an accelerator: about 1.2x faster and half the memory on an Apple GPU, with masks that differ by under 1 % (docs/operations.md). Off by default")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 inside a container; the app has no login, never expose it)")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--log-format", choices=("text", "json"), default=os.environ.get("SAM_LOG_FORMAT", "text"), help="text for people, json (one object per line) for a log collector")
+    parser.add_argument("--log-level", default=os.environ.get("SAM_LOG_LEVEL", "INFO"), choices=("DEBUG", "INFO", "WARNING", "ERROR"))
     args = parser.parse_args()
+    telemetry.configure_logging(args.log_format, args.log_level)
 
+    loading = time.perf_counter()
     detector_weights, detector_meta, detector_version = registered(args.detector, "detector_weights")
     decoder_weights, sam_name, decoder_label = None, args.sam, "SAM as released"
     if args.decoder:
         decoder_weights, decoder_meta, number = registered(args.decoder, "decoder_weights")
         sam_name = decoder_meta.get("base_model", sam_name)
-        decoder_label = f"{args.decoder} v{number}"
-    print("loading models...")
-    segmenter = Segmenter.from_weights(detector_weights, sam_name, decoder_weights, args.device)
+        decoder_label = served_label(args.decoder, number)
+    telemetry.event(logging.INFO, "loading models", detector=served_label(args.detector, detector_version), decoder=decoder_label)
+    segmenter = Segmenter.from_weights(detector_weights, sam_name, decoder_weights, args.device, args.encoder_precision)
     samples, count = sample_reader(args.samples, args.samples_split, args.sample_count)
     classifier = pairs = None
     pair_count = 0
@@ -577,25 +746,29 @@ def main() -> None:
 
         classifier_weights, _, number = registered(args.damage, "classifier_weights")
         classifier = damage.load_classifier(classifier_weights).to(segmenter.device)
-        damage_label = f"{args.damage} v{number}"
+        damage_label = served_label(args.damage, number)
         if args.structural:
             structural_weights, _, number = registered(args.structural, "classifier_weights")
             structural = damage.load_classifier(structural_weights).to(segmenter.device)
             if structural.crop.focus != "building":
                 parser.error(f"{args.structural} reads whole crops (focus {structural.crop.focus!r}); a roofs-and-walls classifier is trained with focus 'building'")
-            structural_label = f"{args.structural} v{number}"
+            structural_label = served_label(args.structural, number)
         pairs, pair_count = pair_reader(args.pairs, args.pairs_split, args.pair_count)
     info = {
         "damage": damage_label,
         "structural": structural_label,
-        "detector": f"{args.detector} v{detector_version}",
+        "detector": served_label(args.detector, detector_version),
         "decoder": decoder_label,
-        "sam": sam_name,
+        "sam": sam_name + (" (fp16 encoder)" if args.encoder_precision == "fp16" else ""),
         "threshold": detector_meta.get("confidence_threshold"),
         "detector_f1": detector_meta.get("candidate_f1"),
     }
     store = None if args.no_feedback else feedbacks.Store(args.feedback)
     log = None if args.no_monitor else monitoring.Log(args.monitor)
+    telemetry.event(
+        logging.INFO, "ready", seconds=round(time.perf_counter() - loading, 1), device=segmenter.device, host=args.host, port=args.port,
+        models={k: info.get(k) for k in (*MODEL_KEYS, "sam")}, feedback=None if store is None else str(store.root), monitor=None if log is None else str(log.root),
+    )  # fmt: skip
     uvicorn.run(create_app(segmenter, info, samples, count, classifier, pairs, pair_count, store, log, structural), host=args.host, port=args.port, log_level="warning")
 
 

@@ -3,14 +3,17 @@
 No ZenML or web imports; sam_plat/web.py loads the registered weights and serves this.
 Training tiles were 512 px squares, so a larger image is cut into 512 px windows (the last
 window in each direction is shifted back to stay full size, which makes neighbours overlap).
-Each window is detected and encoded once; moving the confidence threshold afterwards only
-reruns SAM's light decoder on the boxes that pass.
+Each window is detected once. SAM's image encoder, which is nearly all of the compute, runs on a
+window only when a confidence threshold needs a box inside it, and once: an empty window is never
+encoded, and moving the threshold afterwards reuses what is cached and reruns only the light decoder.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Iterator, Iterable, List, Optional, Tuple
 
 import numpy as np
+
+from sam_plat import telemetry
 
 TILE = 512  # the side of the tiles the models were trained on
 MAX_SIDE = 4096  # longest side accepted
@@ -106,7 +109,7 @@ def crop_to_content(mask: np.ndarray) -> Optional[Tuple[int, int, np.ndarray]]:
 
 @dataclass
 class Analysis:
-    """One image after detection: its boxes in the image's pixels, and one SAM embedding per window."""
+    """One image after detection: its boxes in the image's pixels, and the SAM embedding of each window (None until needed)."""
 
     image: Any  # PIL RGB
     boxes: np.ndarray  # (N, 4) x0, y0, x1, y1
@@ -115,6 +118,7 @@ class Analysis:
     windows: List[Tuple[int, int, int, int]]
     embeddings: List[Any] = field(repr=False)
     georef: Any = None  # sam_plat.vector.Georef of a GeoTIFF, set by the caller
+    encode: Optional[Callable[[int], Any]] = field(default=None, repr=False)  # window index -> its embedding; set by Segmenter.analyze
 
     def count(self, threshold: float) -> int:
         return int((self.scores >= threshold).sum())
@@ -150,12 +154,19 @@ def detect(detector: Any, image: Any) -> Tuple[List[Tuple[int, int, int, int]], 
 
 
 class Segmenter:
-    def __init__(self, detector: Any, sam: Any, processor: Any, device: str):
+    def __init__(self, detector: Any, sam: Any, processor: Any, device: str, encoder_precision: str = "fp32"):
+        if encoder_precision not in ("fp32", "fp16"):
+            raise ValueError(f"encoder precision is fp32 or fp16, not {encoder_precision!r}")
+        if encoder_precision == "fp16" and device == "cpu":
+            raise ValueError("an fp16 encoder needs an accelerator (mps or cuda); on the CPU it is slower, not faster")
         self.detector, self.sam, self.processor, self.device = detector.to(device), sam.to(device), processor, device
+        self.encoder_precision = encoder_precision
+        if encoder_precision == "fp16":
+            self.sam.vision_encoder.half()  # only the encoder: the mask decoder, the prompt path and the weights we trained stay fp32
 
     @classmethod
     def from_weights(
-        cls, detector_weights: bytes, sam_name: str, decoder_weights: Optional[bytes] = None, device: str = "auto"
+        cls, detector_weights: bytes, sam_name: str, decoder_weights: Optional[bytes] = None, device: str = "auto", encoder_precision: str = "fp32"
     ) -> "Segmenter":
         from transformers import SamProcessor
 
@@ -167,23 +178,45 @@ class Segmenter:
             modeling.load_sam(sam_name, decoder_weights),
             SamProcessor.from_pretrained(sam_name),
             device,
+            encoder_precision,
         )
 
     def analyze(self, image: Any) -> Analysis:
-        """Detect buildings (every box above FLOOR) and encode the image for SAM."""
+        """Detect buildings (every box above FLOOR). SAM's encoder runs later, on the windows a threshold needs (see `ensure`)."""
+        image = image.convert("RGB")
+        with telemetry.stage("detect"):
+            frames, boxes, scores, owner = detect(self.detector, image)
+        return Analysis(image, boxes, scores, owner, frames, [None] * len(frames), encode=lambda n: self._encode(image.crop(frames[n])))
+
+    def _encode(self, crop: Any) -> Any:
+        """SAM's embedding of one window, as fp32 on the CPU."""
         import torch
 
-        image = image.convert("RGB")
-        frames, boxes, scores, owner = detect(self.detector, image)
-        embeddings = []
-        for frame in frames:
-            pixels = self.processor(image.crop(frame), return_tensors="pt")["pixel_values"].to(self.device)
-            with torch.no_grad():
-                embeddings.append(self.sam.get_image_embeddings(pixels).cpu())
-        return Analysis(image, boxes, scores, owner, frames, embeddings)
+        dtype = torch.float16 if self.encoder_precision == "fp16" else torch.float32
+        pixels = self.processor(crop, return_tensors="pt")["pixel_values"].to(device=self.device, dtype=dtype)
+        with torch.no_grad():
+            return self.sam.get_image_embeddings(pixels).float().cpu()
+
+    def ensure(self, analysis: Analysis, windows: Iterable[int]) -> None:
+        """Encode the given windows if they have not been yet. Time goes to the `encode` stage, not to whatever called this."""
+        missing = [n for n in dict.fromkeys(int(w) for w in windows) if analysis.embeddings[n] is None]
+        if not missing:
+            return
+        with telemetry.stage("encode"):
+            for n in missing:
+                analysis.embeddings[n] = analysis.encode(n)
+
+    def ensure_for(self, analysis: Analysis, threshold: float) -> None:
+        """Encode the windows that hold a box scoring at least `threshold`."""
+        self.ensure(analysis, analysis.window[analysis.scores >= threshold])
 
     def mask(self, analysis: Analysis, threshold: float) -> np.ndarray:
         """(height, width) bool: SAM's mask for every box with confidence >= threshold."""
+        self.ensure_for(analysis, threshold)
+        with telemetry.stage("decode"):
+            return self._mask(analysis, threshold)
+
+    def _mask(self, analysis: Analysis, threshold: float) -> np.ndarray:
         width, height = analysis.image.size
         union = np.zeros((height, width), dtype=bool)
         passing = analysis.scores >= threshold
@@ -199,6 +232,11 @@ class Segmenter:
 
     def instances(self, analysis: Analysis, threshold: float) -> List[Instance]:
         """One mask per box with confidence >= threshold, most confident first."""
+        self.ensure_for(analysis, threshold)
+        with telemetry.stage("decode"):
+            return self._instances(analysis, threshold)
+
+    def _instances(self, analysis: Analysis, threshold: float) -> List[Instance]:
         found: List[Instance] = []
         passing = analysis.scores >= threshold
         for n, (x0, y0, x1, y1) in enumerate(analysis.windows):
@@ -230,6 +268,7 @@ class Segmenter:
             return max(0.0, min(x1, frame[2]) - max(x0, frame[0])) * max(0.0, min(y1, frame[3]) - max(y0, frame[1]))
 
         n = max(range(len(analysis.windows)), key=lambda k: overlap(analysis.windows[k]))
+        self.ensure(analysis, [n])
         wx0, wy0, wx1, wy1 = analysis.windows[n]
         local = np.array([[max(x0, wx0) - wx0, max(y0, wy0) - wy0, min(x1, wx1) - wx0, min(y1, wy1) - wy0]], dtype=np.float32)
         crop = analysis.image.crop(analysis.windows[n])

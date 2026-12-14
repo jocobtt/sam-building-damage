@@ -47,51 +47,22 @@ def local_stack(zenml_client):
 @pytest.fixture(scope="session")
 def tiny_sam(tmp_path_factory):
     """A randomly initialised SAM with a one-layer vision encoder, saved like a Hub model."""
-    import torch
-    from transformers import SamConfig, SamImageProcessor, SamModel, SamProcessor, SamVisionConfig
+    from sam_plat import synthetic
 
-    torch.manual_seed(0)
-    vision = SamVisionConfig(
-        hidden_size=32, num_hidden_layers=1, num_attention_heads=2, mlp_dim=64,
-        output_channels=256, global_attn_indexes=[],
-    )  # fmt: skip
-    path = str(tmp_path_factory.mktemp("tiny-sam"))
-    SamModel(SamConfig(vision_config=vision.to_dict())).save_pretrained(path)
-    SamProcessor(image_processor=SamImageProcessor()).save_pretrained(path)
-    return path
+    return synthetic.tiny_sam(str(tmp_path_factory.mktemp("tiny-sam")))
 
 
 @pytest.fixture(scope="session")
 def tiny_detector(tmp_path_factory):
     """A randomly initialised RT-DETR with tiny layers, saved like a Hub model."""
-    import torch
-    from transformers import RTDetrConfig, RTDetrForObjectDetection, RTDetrResNetConfig
+    from sam_plat import synthetic
 
-    torch.manual_seed(0)
-    backbone = RTDetrResNetConfig(
-        embedding_size=8, hidden_sizes=[8, 16, 32, 64], depths=[1, 1, 1, 1], layer_type="basic",
-        out_features=["stage2", "stage3", "stage4"], downsample_in_first_stage=False,
-    )  # fmt: skip
-    config = RTDetrConfig(
-        backbone_config=backbone.to_dict(), encoder_hidden_dim=32, encoder_in_channels=[16, 32, 64],
-        feat_strides=[8, 16, 32], encode_proj_layers=[2], encoder_layers=1, encoder_ffn_dim=64,
-        encoder_attention_heads=2, decoder_in_channels=[32, 32, 32], d_model=32, num_queries=20,
-        decoder_layers=1, decoder_ffn_dim=64, decoder_attention_heads=2, decoder_n_points=2,
-        num_denoising=0, num_labels=3, use_pretrained_backbone=False, anchor_image_size=None,
-    )  # fmt: skip
-    path = str(tmp_path_factory.mktemp("tiny-detector"))
-    RTDetrForObjectDetection(config).save_pretrained(path)
-    return path
+    return synthetic.tiny_detector(str(tmp_path_factory.mktemp("tiny-detector")))
 
 
 @pytest.fixture(scope="session")
 def tiny_resnet(tmp_path_factory):
     """A randomly initialised ResNet with narrow layers, saved like a Hub model."""
-    import torch
-    from transformers import ResNetConfig, ResNetModel
+    from sam_plat import synthetic
 
-    torch.manual_seed(0)
-    config = ResNetConfig(embedding_size=8, hidden_sizes=[8, 8, 16, 16], depths=[1, 1, 1, 1], layer_type="basic")
-    path = str(tmp_path_factory.mktemp("tiny-resnet"))
-    ResNetModel(config).save_pretrained(path)
-    return path
+    return synthetic.tiny_resnet(str(tmp_path_factory.mktemp("tiny-resnet")))
