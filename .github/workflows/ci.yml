@@ -72,3 +72,47 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  infra-aws:
+    # infra/aws is validated and tested with every provider mocked: no AWS account, credentials or network access to AWS is
+    # involved, and nothing is ever planned against a real account here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra/aws
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: "1.10.0"
+
+      - uses: terraform-linters/setup-tflint@v4
+
+      - name: Format
+        run: tofu fmt -check -recursive
+
+      - name: Validate
+        run: |
+          tofu init -backend=false -input=false
+          tofu validate
+
+      - name: Plan-time tests (mocked providers)
+        run: tofu test
+
+      - name: Lint
+        run: tflint
+
+      - name: Render the Karpenter node chart
+        run: helm lint charts/karpenter-nodes && helm template t charts/karpenter-nodes --set gpuPool.enabled=true >/dev/null
+
+      - name: Security scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: infra/aws
+          skip-dirs: infra/aws/.terraform
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivyignores: infra/aws/.trivyignore

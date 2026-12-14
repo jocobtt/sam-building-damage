@@ -22,3 +22,12 @@ mlruns/
 
 # Local MLflow database
 .local/
+
+# OpenTofu / Terraform: providers, state and real variable values stay local; the lock file (provider hashes) is committed
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+infra/aws/backend.tf

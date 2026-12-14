@@ -1,0 +1,32 @@
+{{- if .Values.gpuPool.enabled }}
+# Scales from zero when a pod asks for nvidia.com/gpu and tolerates the taint, and back to zero when it finishes.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu
+spec:
+  template:
+    metadata:
+      labels:
+        sam-plat/pool: gpu
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+      taints:
+        - {key: nvidia.com/gpu, value: "true", effect: NoSchedule}
+      requirements:
+        - {key: kubernetes.io/arch, operator: In, values: ["amd64"]}
+        - {key: kubernetes.io/os, operator: In, values: ["linux"]}
+        # On-demand only: a spot interruption in the middle of a training run costs more than it saves.
+        - {key: karpenter.sh/capacity-type, operator: In, values: ["on-demand"]}
+        - {key: karpenter.k8s.aws/instance-family, operator: In, values: ["g5", "g6"]}
+        - {key: karpenter.k8s.aws/instance-gpu-count, operator: In, values: ["1"]}
+      expireAfter: {{ .Values.cpuPool.expireAfter }}
+  limits:
+    nvidia.com/gpu: {{ .Values.gpuPool.gpuLimit | quote }}
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 5m
+{{- end }}

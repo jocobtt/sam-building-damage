@@ -1,0 +1,6 @@
+apiVersion: v2
+name: karpenter-nodes
+description: Karpenter NodePools and the EC2NodeClass they share, for the sam-plat cluster.
+type: application
+version: 0.1.0
+appVersion: "1.0"

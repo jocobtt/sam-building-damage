@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (which git ignores) and fill in.
+region = "us-east-1"
+name   = "sam-plat"
+
+# Who may reach the cluster's public API endpoint. No default, and 0.0.0.0/0 is refused. [] makes the endpoint private-only.
+api_allowed_cidrs = ["203.0.113.7/32"]
+
+# Cost alarm: 80 % actual and 100 % forecast, emailed. Leave the list empty for no budget.
+monthly_budget_usd  = 250
+budget_alert_emails = ["you@example.com"]
+
+# Cheap and good enough for trying it; set both for anything you rely on.
+single_nat_gateway = true
+# node_ami_alias   = "al2023@v20261201"

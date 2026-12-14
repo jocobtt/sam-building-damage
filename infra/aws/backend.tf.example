@@ -1,0 +1,11 @@
+# Remote state. Copy to backend.tf once the bucket exists; create it by hand or with a one-off bootstrap config, because the
+# state bucket cannot be managed by the state it holds. Locking uses S3's own conditional writes (Terraform 1.10+, OpenTofu 1.10+).
+terraform {
+  backend "s3" {
+    bucket       = "YOUR-STATE-BUCKET" # versioned, private, encrypted
+    key          = "sam-plat/infra-aws/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}

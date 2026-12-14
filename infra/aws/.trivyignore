@@ -1,0 +1,9 @@
+# Findings that sit in the community modules' code, each one inherent to what the module is for. The stack's own files
+# (main.tf, storage.tf, workload_iam.tf, ...) scan clean without these.
+
+# Karpenter must be able to hand its node role to the instances it launches. The module scopes it to that one role.
+AWS-0342
+
+# The node security group allows egress to anywhere: nodes pull images, packages and models from the internet through the NAT.
+# Security groups cannot filter by domain; tightening this means a proxy or a firewall, which this stack does not include.
+AWS-0104

@@ -1,0 +1,14 @@
+# Set by infra/aws/karpenter.tf; the defaults here exist so the chart renders on its own (`helm template`).
+clusterName: sam-plat
+nodeRole: KarpenterNodeRole-sam-plat
+amiAlias: al2023@latest
+tags: {}
+
+cpuPool:
+  cpuLimit: 32           # total vCPUs the pool may ever provision: the hard ceiling on its cost
+  consolidateAfter: 2m   # an empty or under-used node is replaced or removed after this long
+  expireAfter: 336h      # nodes live at most 14 days, so they pick up new AMIs and patches by being replaced
+
+gpuPool:
+  enabled: false
+  gpuLimit: 2
