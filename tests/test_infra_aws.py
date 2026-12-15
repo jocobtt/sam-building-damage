@@ -82,3 +82,37 @@ def test_the_node_chart_renders_both_pools_and_every_pool_has_a_ceiling():
     gpu = next(p for p in pools if p["metadata"]["name"] == "gpu")
     assert gpu["spec"]["template"]["spec"]["taints"][0]["key"] == "nvidia.com/gpu"
     assert gpu["spec"]["template"]["spec"]["requirements"][2]["values"] == ["on-demand"]
+
+
+# What the projects publish about which Kubernetes versions they run on (read 2026-12-15): Karpenter's compatibility matrix
+# (karpenter.sh/docs/upgrading/compatibility) gives the oldest Karpenter that supports each Kubernetes version, and KEDA's
+# (keda.sh/docs/2.21/operate/cluster) the Kubernetes range each release was tested on. They are copied here so that changing
+# `kubernetes_version` or either chart without reading them again fails a test rather than an apply.
+KARPENTER_MINIMUM = {"1.31": (1, 0, 5), "1.32": (1, 2), "1.33": (1, 5), "1.34": (1, 6), "1.35": (1, 9), "1.36": (1, 13)}
+KEDA_TESTED_ON = {(2, 21): ("1.34", "1.36"), (2, 20): ("1.33", "1.35"), (2, 19): ("1.32", "1.34")}
+
+
+def default_of(name):
+    return re.search(rf'variable "{name}".*?default\s*=\s*"([^"]+)"', (AWS / "variables.tf").read_text(), re.S).group(1)
+
+
+def as_tuple(version):
+    return tuple(int(part) for part in version.split("."))
+
+
+def test_karpenter_and_keda_support_the_kubernetes_version_the_cluster_runs():
+    kubernetes = default_of("kubernetes_version")
+    assert kubernetes in KARPENTER_MINIMUM, f"{kubernetes} is not in Karpenter's matrix above: read the current one and add it"
+    assert as_tuple(default_of("karpenter_chart_version")) >= KARPENTER_MINIMUM[kubernetes]
+
+    keda = as_tuple(default_of("keda_chart_version"))[:2]
+    assert keda in KEDA_TESTED_ON, f"KEDA {keda} is not in the table above: read KEDA's compatibility table and add it"
+    low, high = KEDA_TESTED_ON[keda]
+    assert as_tuple(low) <= as_tuple(kubernetes) <= as_tuple(high), f"KEDA {keda} was tested on Kubernetes {low} to {high}, not {kubernetes}"
+
+
+def test_the_eks_module_passes_the_version_through_and_both_module_calls_agree():
+    """terraform-aws-modules/eks has no table of its own: the version string goes to the EKS API (checked in the v21.30.2 source)."""
+    main = (AWS / "main.tf").read_text() + (AWS / "karpenter.tf").read_text()
+    versions = set(re.findall(r'source\s*=\s*"terraform-aws-modules/eks/aws[^"]*"\s*version\s*=\s*"([^"]+)"', main))
+    assert versions == {"21.30.2"}, versions  # the cluster and the Karpenter sub-module move together

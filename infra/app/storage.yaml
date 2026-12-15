@@ -1,5 +1,6 @@
 # Where the app keeps what it writes: corrections (/data/feedback), the numbers behind drift monitoring
 # (/data/monitor) and the Hugging Face model cache (/data/hf), so a restart doesn't re-download SAM.
+# Once SAM is cached the app loads it from there without asking the Hub (modeling.pretrained), so a Hub outage cannot stop a start; only the first start on an empty volume goes online.
 # The monitor job mounts the same volume; both pods land on the one node, which ReadWriteOnce allows.
 apiVersion: v1
 kind: PersistentVolumeClaim

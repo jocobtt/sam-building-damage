@@ -61,3 +61,36 @@ def test_onnx_export_matches_and_a_wrong_export_is_caught(tiny_sam):
     other = modeling.load_sam(tiny_sam)
     train(other, images)
     assert modeling.check_onnx(other, onnx_model, images)["mismatched_pixel_fraction"] > 1e-4
+
+
+class Fake:
+    calls = []
+
+    def __init__(self, cached):
+        self.cached = cached
+
+    def from_pretrained(self, name, local_files_only=False):
+        Fake.calls.append((name, local_files_only))
+        if local_files_only and not self.cached:
+            raise OSError("not in the cache")
+        return f"model:{name}"
+
+
+def test_a_model_in_the_cache_is_loaded_without_asking_the_hub():
+    Fake.calls = []
+    assert modeling.pretrained(Fake(cached=True), "org/name") == "model:org/name"
+    assert Fake.calls == [("org/name", True)]
+
+
+def test_a_model_not_in_the_cache_is_downloaded_the_first_time():
+    Fake.calls = []
+    assert modeling.pretrained(Fake(cached=False), "org/name") == "model:org/name"
+    assert Fake.calls == [("org/name", True), ("org/name", False)]
+
+
+def test_the_real_library_says_a_missing_cache_entry_is_an_oserror():
+    """What the fallback relies on: transformers raises OSError (not something else) for a local-only load of a repo that is not cached."""
+    from transformers import SamProcessor
+
+    with pytest.raises(OSError):
+        SamProcessor.from_pretrained("sam-plat-tests/never-cached", local_files_only=True)

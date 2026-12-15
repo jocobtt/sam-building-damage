@@ -11,6 +11,20 @@ import torch
 from sam_plat.data import EncodedImage, jitter_boxes
 
 
+def pretrained(cls: Any, name: str) -> Any:
+    """`cls.from_pretrained(name)`, from the local cache when it is there and from the Hub only when it is not.
+
+    A plain `from_pretrained` asks the Hub on every start whether the cached copy is current, which costs a few round trips
+    in the pod's cold start and makes a Hub outage a reason the app cannot start, with the weights already on its volume.
+    A name that is a pinned repo does not change under us; to take a newer copy, delete it from the cache ($HF_HOME) or
+    run once with HF_HUB_OFFLINE unset and a different name.
+    """
+    try:
+        return cls.from_pretrained(name, local_files_only=True)
+    except OSError:  # not cached yet (the first start on an empty volume): download it
+        return cls.from_pretrained(name)
+
+
 def pick_device(device: str = "auto") -> str:
     if device.startswith("cuda") and not torch.cuda.is_available():
         # Asked for by name, so do not quietly fall back to the CPU: on a GPU node that means the image has CPU-only torch,
@@ -31,7 +45,7 @@ def load_sam(model_name: str, decoder_weights: Optional[bytes] = None) -> Any:
     """SAM with everything frozen except the mask decoder, optionally with new decoder weights."""
     from transformers import SamModel
 
-    model = SamModel.from_pretrained(model_name)
+    model = pretrained(SamModel, model_name)
     model.requires_grad_(False)
     model.mask_decoder.requires_grad_(True)
     if decoder_weights is not None:

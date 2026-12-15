@@ -176,7 +176,7 @@ class Segmenter:
         return cls(
             detection.load_detector(detector_weights),
             modeling.load_sam(sam_name, decoder_weights),
-            SamProcessor.from_pretrained(sam_name),
+            modeling.pretrained(SamProcessor, sam_name),
             device,
             encoder_precision,
         )
