@@ -112,7 +112,7 @@ jobs:
 
       - uses: opentofu/setup-opentofu@v1
         with:
-          tofu_version: "1.10.0"
+          tofu_version: "1.13.10"  # what the tests were written and run with; 1.10.0 crashes (a panic in the mocked-provider plan) in `tofu test`
 
       - uses: terraform-linters/setup-tflint@v4
 
