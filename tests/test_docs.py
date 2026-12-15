@@ -41,7 +41,8 @@ def test_every_model_the_app_serves_has_a_card():
 
 def test_the_operations_doc_lists_every_metric_the_app_defines_and_every_make_target_it_names():
     doc = (ROOT / "docs" / "operations.md").read_text()
-    defined = set(re.findall(r'registry\.(?:counter|gauge|histogram)\(\s*"(sam_\w+)"', (ROOT / "sam_plat" / "web.py").read_text()))
+    sources = "".join((ROOT / "sam_plat" / name).read_text() for name in ("web.py", "jobs_api.py"))  # the model app, and the job routes it and the gateway share
+    defined = set(re.findall(r'registry\.(?:counter|gauge|histogram)\(\s*"(sam_\w+)"', sources))
     assert len(defined) >= 12 and all(f"`{name}`" in doc for name in defined), sorted(n for n in defined if f"`{n}`" not in doc)
     targets = set(re.findall(r"^([a-z][a-z-]*):", (ROOT / "Makefile").read_text(), re.M))
     named = set(re.findall(r"`make ([a-z-]+)", doc + (ROOT / "README.md").read_text()))

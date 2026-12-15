@@ -9,7 +9,7 @@ ZENML_NAMESPACE := $(call platform,ZENML_NAMESPACE)
 STACK_LOCAL     := $(call platform,STACK_LOCAL)
 STACK_K8S       := $(call platform,STACK_K8S)
 
-.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings obs-build obs-test obs-up obs-down obs-test-cluster gpu-image keda-up keda-down
+.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings obs-build obs-test obs-up obs-down obs-test-cluster gpu-image keda-up keda-down deploy-async
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  \033[1m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,6 +31,9 @@ promote-models: sync ## copy the production models the app serves from the local
 
 deploy-app: ## build the app image and run the app and its weekly drift job in the cluster, on http://localhost:8765 (needs promote-models)
 	infra/app.sh
+
+deploy-async: ## like deploy-app, plus analysis jobs: a queue, a gateway on localhost:$GATEWAY_PORT, and KEDA starting the app when a job arrives (needs keda-up)
+	APP_OVERLAY=app-async infra/app.sh
 
 undeploy-app: ## take the in-cluster app down; its feedback and monitoring volume is kept
 	infra/app.sh remove

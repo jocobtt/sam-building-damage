@@ -36,6 +36,14 @@ create series.
 | `sam_start_time_seconds` | gauge | | when the process started (restarts = changes in this) |
 | `sam_process_peak_memory_bytes` | gauge | | peak resident memory so far |
 | `sam_gpu_memory_bytes` | gauge | `kind` (`peak_allocated`, `reserved`) | GPU memory torch holds in this process; only exported when the app runs on CUDA ([gpu.md](gpu.md)) |
+| `sam_jobs_processed_total` | counter | `outcome` (`done`, `failed`, `retried`) | analysis jobs this worker has finished ([jobs.md](jobs.md)); only with `--queue` |
+| `sam_job_wait_seconds` | histogram | | how long a job waited in the queue before this worker took it, including waking the app from zero |
+| `sam_job_run_seconds` | histogram | | time this worker spent on a job |
+| `sam_jobs_submitted_total` | counter | `result` (`accepted`, `not_an_image`, `too_large`, `queue_full`) | jobs offered at `POST /api/jobs`, by what became of them (gateway; or the app with `--queue memory://`) |
+| `sam_jobs_queued` | gauge | | jobs waiting for a worker (read from the queue at each scrape) |
+| `sam_jobs_running` | gauge | | jobs a worker has taken and not finished |
+| `sam_jobs_oldest_queued_seconds` | gauge | | how long the job at the front has been waiting (0 when none is) |
+| `sam_jobs_queue_up` | gauge | | 1 when the queue answers, else 0 |
 
 Starting points in PromQL:
 
@@ -173,7 +181,7 @@ The AWS version of the cluster (VPC, EKS, Karpenter, S3, ECR) is in [`infra/aws`
 
 ## Alerts, dashboard, runbook
 
-[`infra/observability`](../infra/observability/README.md) turns the metrics above into two objectives (99 % of requests without a 5xx; 95 % of analyses within 30 s, queueing included), sixteen alerts (multi-window burn-rate pages and tickets for each objective, plus no target, queue wait, saturation, mixed model versions, memory, restarts, OOM kills and a drift in buildings per image), a 19-panel Grafana dashboard, and a [runbook](runbook.md) with a section per alert. Rules and dashboard are generated or tested from one source each; `make obs-test` runs the promtool unit tests (simulated outages, blips, too few requests, a lost pod) and `tests/test_observability.py` checks that every metric, label, stage, bucket and route they name exists in the real app.
+[`infra/observability`](../infra/observability/README.md) turns the metrics above into two objectives (99 % of requests without a 5xx; 95 % of analyses within 30 s, queueing included), twenty alerts (multi-window burn-rate pages and tickets for each objective, plus no target, queue wait, saturation, mixed model versions, memory, restarts, OOM kills and a drift in buildings per image, and four for the [job queue](jobs.md): gateway down, queue unreachable, a job stuck, jobs failing), a 24-panel Grafana dashboard, and a [runbook](runbook.md) with a section per alert. Rules and dashboard are generated or tested from one source each; `make obs-test` runs the promtool unit tests (simulated outages, blips, too few requests, a lost pod) and `tests/test_observability.py` checks that every metric, label, stage, bucket and route they name exists in the real app.
 
 **Verified on the local cluster (kube-prometheus-stack, 2026-12-14):** the PodMonitor was picked up and the app scraped as `job="sam-app"`; the operator loaded all 32 rules; the promtool unit tests passed in the cluster from Prometheus's own image; Grafana's sidecar loaded the dashboard and all 28 of its queries returned data against real traffic; and two real alerts fired: `SamDown` about eleven minutes after the app was scaled to zero (absent, pending, firing, through the real scrape), and from real load `SamLatencyBurnSteady` ( a quarter of analyses took more than 30 s because two clients queued on a CPU pod, which is what the 30 s objective is for). Running it for real found two defects the offline checks could not:
 

@@ -21,3 +21,4 @@ patches:
           - {key: nvidia.com/gpu, operator: Equal, value: "true", effect: NoSchedule}
 components:
   - ../app-autoscale
+  - ../app-queue

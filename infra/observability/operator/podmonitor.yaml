@@ -14,3 +14,19 @@ spec:
     matchLabels: {app: sam-app}
   podMetricsEndpoints:
     - {port: http, path: /metrics, interval: 30s, scrapeTimeout: 10s}
+---
+# The jobs gateway: always on, so its queue gauges are there even when the app is at zero. Job label "sam-gateway".
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: sam-gateway
+  namespace: sam-app
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: sam-plat
+spec:
+  jobLabel: app
+  selector:
+    matchLabels: {app: sam-gateway}
+  podMetricsEndpoints:
+    - {port: http, path: /metrics, interval: 30s, scrapeTimeout: 10s}

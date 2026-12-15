@@ -1,0 +1,14 @@
+# The app with analysis jobs, on the CPU: the app, a queue, a gateway, and KEDA waking the app when a job arrives
+# (`make deploy-async` on the local cluster; needs `make keda-up`). See docs/jobs.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../app
+components:
+  - ../app-autoscale
+  - ../app-queue
+patches:
+  # Rancher Desktop forwards a LoadBalancer port to localhost only; nothing else here is exposed that way. Do not put this on a network.
+  - target: {kind: Service, name: sam-gateway}
+    patch: |-
+      - {op: add, path: /spec/type, value: LoadBalancer}

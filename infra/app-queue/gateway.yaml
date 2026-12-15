@@ -1,0 +1,53 @@
+# The front door for jobs: no model, so it is small and stays up while the model pod is at zero. The image is the app's
+# (`sam-app:dev` is replaced with the real tag, as for the app); it only starts a different program.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sam-gateway
+  namespace: sam-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: sam-gateway}
+  template:
+    metadata:
+      labels: {app: sam-gateway}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          image: sam-app:dev
+          command: ["python", "-m", "sam_plat.gateway"]
+          args: ["--host=0.0.0.0", "--port=8000", "--queue=redis://sam-queue:6379/0", "--max-queued=50"]
+          env:
+            - {name: SAM_LOG_FORMAT, value: json}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: http, containerPort: 8000}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}  # an upload (up to 40 MB) is held whole while it is checked and queued
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}  # the queue answers
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}  # alive: a restart would not fix an unreachable queue
+            periodSeconds: 20
+            timeoutSeconds: 5
+---
+# ClusterIP: whoever should reach it from outside decides how. Like the app it has no login (SECURITY.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: sam-gateway
+  namespace: sam-app
+spec:
+  selector: {app: sam-gateway}
+  ports:
+    - {name: http, port: 8766, targetPort: http}

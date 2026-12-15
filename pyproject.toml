@@ -27,6 +27,7 @@ dependencies = [
     "opencv-python-headless>=4.9",  # outlines of masks (sam_plat/vector.py)
     "fastapi>=0.115",
     "uvicorn>=0.30",
+    "redis>=8.2",  # the job queue (sam_plat/jobs.py); imported only when --queue is redis://
     # Platform. Keep zenml pinned to ZENML_VERSION in infra/platform.env (the server's helm chart).
     "zenml[server]==0.99.0",
     # ZenML integrations (from `zenml integration export-requirements kubernetes s3 mlflow`)

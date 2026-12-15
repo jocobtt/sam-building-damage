@@ -41,7 +41,7 @@ A cold start is a new node (minutes), a large image pull (the CUDA image is seve
 
 ## What this does not do
 
-- **Wake on demand.** A schedule is not scaling on the first request: out of hours nothing answers, and the Service refuses connections. Waking on the first request needs a request-holding proxy (KEDA's HTTP add-on, which is beta) or the async job queue, which is the next item.
+- **Wake on demand for the browser.** A schedule is not scaling on the first request: out of hours the browser app does not answer, and its Service refuses connections. Waking on the first *request* would need a request-holding proxy (KEDA's HTTP add-on, which is beta). What does wake the app is a *job* submitted to the always-on gateway: see [jobs.md](jobs.md).
 - **Triton Inference Server.** Deliberately not yet. Only the encoder is heavy, and the rest of the pipeline (detector, SAM prompts, damage classifier) would have to be rebuilt as a Triton ensemble, with exported models proved equal to the PyTorch ones. Revisit when a GPU measurement shows the card idle between requests, or when batching across users or TensorRT is worth that.
 - **GPU observability.** The app reports its own GPU memory; utilisation and temperature come from NVIDIA's DCGM exporter, which is not installed, so there is no GPU utilisation panel or alert.
 - **The weekly monitor job on EKS.** It mounts the same ReadWriteOnce volume as the app. An EBS volume attaches to one node, so on a cluster where the app sits on a GPU node the job, scheduled elsewhere, cannot mount it. Needs a shared filesystem (EFS) or the job moved to the app's node. Not a problem on the single-node local cluster.

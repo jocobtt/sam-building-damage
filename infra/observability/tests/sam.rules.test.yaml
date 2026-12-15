@@ -258,3 +258,86 @@ tests:
               summary: "Buildings found per image changed by more than 2x against the last week"
               description: "Mean detections per image over the last day is 0.26 times the 7-day mean. It does not say which one is wrong: the model, the imagery people upload, or a pipeline change. The weekly `monitor` job compares the inputs."
               runbook: "docs/runbook.md#samdetectioncountdrift"
+
+  - name: the jobs gateway being gone is reported after five minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="sam-gateway", pod="sam-gateway-0"}'
+        values: "1x10 0x30"
+    alert_rule_test:
+      - {eval_time: 12m, alertname: SamGatewayDown, exp_alerts: []}
+      - eval_time: 25m
+        alertname: SamGatewayDown
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "The jobs gateway is not being scraped"
+              description: "No healthy sam-gateway target for 5 minutes. Nothing can submit a job or look one up. Unlike the model app it is never meant to be at zero."
+              runbook: "docs/runbook.md#samgatewaydown"
+
+  - name: an unreachable queue is reported after five minutes
+    interval: 1m
+    input_series:
+      - series: 'sam_jobs_queue_up{job="sam-gateway"}'
+        values: "1x10 0x30"
+    alert_rule_test:
+      - {eval_time: 12m, alertname: SamJobQueueUnreachable, exp_alerts: []}
+      - eval_time: 25m
+        alertname: SamJobQueueUnreachable
+        exp_alerts:
+          - exp_labels: {severity: warning, job: sam-gateway}
+            exp_annotations:
+              summary: "The jobs gateway cannot reach its queue"
+              description: "The gateway has not been able to read the queue (Valkey) for 5 minutes: submissions are answered 503 and no job can be followed. The queue pod, its volume or the Service in front of it."
+              runbook: "docs/runbook.md#samjobqueueunreachable"
+
+  - name: a job nobody takes for twenty minutes is reported, a long wait that clears is not
+    interval: 1m
+    input_series:
+      # waiting from minute 10, one more minute of wait per minute
+      - series: 'sam_jobs_oldest_queued_seconds{job="sam-gateway"}'
+        values: "0x10 60+60x60"
+      # the same, but a worker (a GPU node coming up) takes it at minute 25
+      - series: 'sam_jobs_oldest_queued_seconds{job="sam-gateway", variant="clears"}'
+        values: "0x10 60+60x15 0x45"
+    alert_rule_test:
+      - {eval_time: 20m, alertname: SamJobsStuck, exp_alerts: []}
+      - {eval_time: 28m, alertname: SamJobsStuck, exp_alerts: []}  # past 20 minutes of waiting, but not yet for five minutes
+      - eval_time: 45m
+        alertname: SamJobsStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, job: sam-gateway}
+            exp_annotations:
+              summary: "A job has been waiting more than 20 minutes for a worker"
+              description: "The oldest queued job has waited 35m 0s. A worker takes a job within seconds once it is up, and waking one from zero takes minutes, so this means nothing is taking jobs: the app is not starting or not scaling up (KEDA, a GPU node that will not come), or it is crashing on what it takes."
+              runbook: "docs/runbook.md#samjobsstuck"
+
+  - name: failures against finished jobs
+    interval: 1m
+    input_series:
+      # one job a minute finishes, half of them failed
+      - series: 'sam_jobs_processed_total{job="sam-app", outcome="done"}'
+        values: "0+1x120"
+      - series: 'sam_jobs_processed_total{job="sam-app", outcome="failed"}'
+        values: "0+1x120"
+      # another app instance, where nothing fails: the ratio is over both, 1 failed in 3 finished
+      - series: 'sam_jobs_processed_total{job="sam-app", outcome="done", instance="other"}'
+        values: "0+1x120"
+    alert_rule_test:
+      - {eval_time: 10m, alertname: SamJobsFailing, exp_alerts: []}  # failing, but not yet for 15 minutes
+      - eval_time: 100m
+        alertname: SamJobsFailing
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "More than a quarter of jobs are ending as failed"
+              description: "33.33% of the jobs finished in the last hour failed (at least 5 finished). The gateway already refuses what it can see is not an image, so these are images or runs that go wrong inside the app."
+              runbook: "docs/runbook.md#samjobsfailing"
+
+  - name: a few jobs, even all failing, are not a trend
+    interval: 1m
+    input_series:
+      - series: 'sam_jobs_processed_total{job="sam-app", outcome="failed"}'
+        values: "0 0 1 1 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2"
+    alert_rule_test:
+      - {eval_time: 60m, alertname: SamJobsFailing, exp_alerts: []}

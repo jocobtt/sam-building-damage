@@ -276,6 +276,45 @@ def server_span(headers: Dict[str, str], request: Request) -> Iterator[Callable[
         yield finish
 
 
+def instrument(app: Any, requests_total: Counter, request_seconds: Histogram, in_flight: Gauge, stage_seconds: Histogram, probes: Tuple[str, ...] = ()) -> None:
+    """Give a FastAPI app request ids, a Server-Timing header, per-route request counts and latencies, an in-flight gauge, trace
+    spans and one access-log line per request (none for `probes`, which run every few seconds). Used by the model app and the
+    job gateway, so both are read the same way."""
+
+    @app.middleware("http")
+    async def observe(request: Any, call_next: Any) -> Any:
+        headers = {name.lower(): value for name, value in request.headers.items()}
+        context = begin(headers, stage_seconds)
+        in_flight.inc()
+        start = time.perf_counter()
+        status, route = 500, "unmatched"  # an unhandled error is a 500; paths that match nothing share one label
+        try:
+            with server_span(headers, context) as finish:
+                try:
+                    response = await call_next(request)
+                    status = response.status_code
+                finally:
+                    matched = request.scope.get("route")
+                    route = getattr(matched, "path", None) or "unmatched"
+                    finish(request.method, route, status)
+            response.headers["X-Request-ID"] = context.id
+            timing = context.server_timing()
+            if timing:
+                response.headers["Server-Timing"] = timing
+            return response
+        finally:
+            took = time.perf_counter() - start
+            in_flight.dec()
+            requests_total.inc(method=request.method, route=route, status=status)
+            request_seconds.observe(took, method=request.method, route=route)
+            if route not in probes:
+                event(
+                    logging.WARNING if status >= 500 else logging.INFO, "request",
+                    method=request.method, route=route, status=status, duration_ms=round(took * 1000, 1),
+                    stages={name: round(value * 1000, 1) for name, value in context.stages.items()},
+                )  # fmt: skip
+
+
 # ---- logs ---------------------------------------------------------------------------------
 
 LOGGER = "sam_plat"

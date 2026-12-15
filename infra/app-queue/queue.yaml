@@ -1,0 +1,71 @@
+# The job queue: Valkey (a Redis-compatible server), one pod, its data on a small volume (append-only file, so queued jobs
+# survive a restart). The images of waiting jobs live here, so memory is capped and, when it is full, new jobs are refused
+# (the gateway answers 429) rather than anything being evicted. No password: it is only reachable inside the cluster, and
+# a NetworkPolicy to say so is still to be written.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sam-queue-data
+  namespace: sam-app
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sam-queue
+  namespace: sam-app
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one pod owns the volume
+  selector:
+    matchLabels: {app: sam-queue}
+  template:
+    metadata:
+      labels: {app: sam-queue}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: valkey
+          image: valkey/valkey:9.2.2-alpine
+          args: ["--appendonly", "yes", "--save", "", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: redis, containerPort: 6379}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 768Mi}  # the 512mb cap above, plus the append-only rewrite and the server's own overhead
+          readinessProbe:
+            exec: {command: ["valkey-cli", "ping"]}
+            periodSeconds: 10
+          livenessProbe:
+            exec: {command: ["valkey-cli", "ping"]}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: sam-queue-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sam-queue
+  namespace: sam-app
+spec:
+  selector: {app: sam-queue}
+  ports:
+    - {name: redis, port: 6379, targetPort: redis}

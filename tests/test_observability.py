@@ -10,13 +10,18 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 import yaml
+from fastapi.testclient import TestClient
+
+from sam_plat import jobs, web
+from sam_plat.feedback import Store
 
 from tests.test_web import photo, png, segmenter  # noqa: F401  (the fixture)
-from tests.test_web_ops import client, scrape  # noqa: F401  (fixtures and helper)
+from tests.test_web_ops import INFO, client, scrape  # noqa: F401  (fixtures and helper)
 
 ROOT = Path(__file__).parent.parent
 OBS = ROOT / "infra" / "observability"
@@ -59,13 +64,28 @@ def expressions():
     return found
 
 
+def scrape_jobs(segmenter, tmp_path):  # noqa: F811
+    """The metrics (and routes) of the app as a job worker that also serves the job routes: after one job done and one failed."""
+    queue = jobs.MemoryQueue()
+    with TestClient(web.create_app(segmenter, INFO, feedback=Store(tmp_path / "jobs"), queue=queue, serve_jobs=True)) as worker:
+        ids = [worker.post("/api/jobs", content=png(photo(120, 120))).json()["id"], queue.submit(b"not an image at all")]
+        deadline = time.time() + 60
+        while any(worker.get(f"/api/jobs/{i}").json()["state"] not in ("done", "failed") for i in ids) and time.time() < deadline:
+            time.sleep(0.05)
+        return scrape(worker), {route.path for route in worker.app.routes}
+
+
 @pytest.fixture()
-def exposed(client):  # noqa: F811
-    """What a Prometheus would see after the app has done each kind of work once: family -> label name -> values."""
+def exposed(client, segmenter, tmp_path):  # noqa: F811
+    """What a Prometheus would see after the app has done each kind of work once: family -> label name -> values.
+
+    The browser's work and the job worker's (and the gateway's routes and gauges, which the worker serves in this mode) are both read.
+    """
     key = client.post("/api/analyze", content=png(photo(300, 200))).json()["id"]
     client.post(f"/api/analyze/{key}/review", json={"threshold": 0.4})
     client.post("/api/analyze", content=b"not an image")
-    text = scrape(client)
+    job_text, job_routes = scrape_jobs(segmenter, tmp_path)
+    text = scrape(client) + "\n" + job_text
     kinds = dict(re.findall(r"^# TYPE (\S+) (\w+)$", text, re.M))
     families, labels = {}, {}
     for name, kind in kinds.items():
@@ -81,7 +101,7 @@ def exposed(client):  # noqa: F811
         seen = labels.setdefault(family, {})
         for key, value in re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', rest):
             seen.setdefault(key, set()).add(value)
-    routes = {route.path for route in client.app.routes}
+    routes = {route.path for route in client.app.routes} | job_routes
     return families, labels, routes
 
 
@@ -104,7 +124,7 @@ def test_every_label_a_selector_uses_exists_and_the_values_it_pins_do_too(expose
                     problems.append(f"{where}: {name} has no label {label}")
                 elif op == "=" and label == "le" and value not in {stored(v) for v in seen[label]}:
                     problems.append(f"{where}: {name}{{le={value}}} is not a bucket Prometheus would store")
-                elif op == "=" and label in seen and value not in seen[label] and label in ("stage", "kind", "status", "method"):
+                elif op == "=" and label in seen and value not in seen[label] and label in ("stage", "kind", "status", "method", "outcome", "result"):
                     problems.append(f"{where}: {name}{{{label}={value}}} is never exposed (seen {sorted(seen[label])})")
                 elif label == "route" and op == "=~":
                     for alternative in value.replace("\\\\", "").split("|"):
@@ -188,25 +208,29 @@ def test_the_dashboard_is_laid_out_and_wired_to_one_datasource_variable():
     assert len(json.dumps(board)) < 200_000  # a ConfigMap is limited to 1 MiB, and this should be nowhere near
 
 
-def test_the_podmonitor_selects_the_app_and_names_its_port_and_the_job_the_rules_use():
-    monitor = yaml.safe_load((OBS / "operator" / "podmonitor.yaml").read_text())
-    deployment = next(d for d in yaml.safe_load_all((ROOT / "infra" / "app" / "app.yaml").read_text()) if d["kind"] == "Deployment")
-    pod = deployment["spec"]["template"]
-    assert all(pod["metadata"]["labels"].get(k) == v for k, v in monitor["spec"]["selector"]["matchLabels"].items())
-    ports = {p["name"] for c in pod["spec"]["containers"] for p in c.get("ports", [])}
-    assert {e["port"] for e in monitor["spec"]["podMetricsEndpoints"]} <= ports
-    job = pod["metadata"]["labels"][monitor["spec"]["jobLabel"]]
-    assert job == "sam-app" and f'job="{job}"' in RULES.read_text()
-    assert monitor["metadata"]["namespace"] == deployment["metadata"]["namespace"]
+def test_the_podmonitors_select_the_pods_and_name_their_port_and_the_job_the_rules_use():
+    monitors = {m["metadata"]["name"]: m for m in yaml.safe_load_all((OBS / "operator" / "podmonitor.yaml").read_text())}
+    assert set(monitors) == {"sam-app", "sam-gateway"}
+    app_deployment = next(d for d in yaml.safe_load_all((ROOT / "infra" / "app" / "app.yaml").read_text()) if d["kind"] == "Deployment")
+    gateway = next(d for d in yaml.safe_load_all((ROOT / "infra" / "app-queue" / "gateway.yaml").read_text()) if d["kind"] == "Deployment")
+    for name, deployment in (("sam-app", app_deployment), ("sam-gateway", gateway)):
+        monitor, pod = monitors[name], deployment["spec"]["template"]
+        assert all(pod["metadata"]["labels"].get(k) == v for k, v in monitor["spec"]["selector"]["matchLabels"].items())
+        ports = {p["name"] for c in pod["spec"]["containers"] for p in c.get("ports", [])}
+        assert {e["port"] for e in monitor["spec"]["podMetricsEndpoints"]} <= ports
+        job = pod["metadata"]["labels"][monitor["spec"]["jobLabel"]]
+        assert job == name and f'job="{job}"' in RULES.read_text()
+        assert monitor["metadata"]["namespace"] == deployment["metadata"]["namespace"]
 
 
 PROMTOOL = shutil.which("promtool")
 
 
 @pytest.mark.skipif(PROMTOOL is None, reason="promtool is not installed here; make obs-test-cluster and the CI observability job run the same checks from the Prometheus image")
-def test_promtool_accepts_the_rules_passes_the_unit_tests_and_likes_the_metric_names(exposed, client):  # noqa: F811
+def test_promtool_accepts_the_rules_passes_the_unit_tests_and_likes_the_metric_names(exposed, client, segmenter, tmp_path):  # noqa: F811
     for args in (["check", "rules", str(RULES)], ["test", "rules", str(OBS / "tests" / "sam.rules.test.yaml")]):
         done = subprocess.run([PROMTOOL, *args], capture_output=True, text=True)
         assert done.returncode == 0, done.stdout + done.stderr
-    lint = subprocess.run([PROMTOOL, "check", "metrics"], input=scrape(client), capture_output=True, text=True)
+    text = scrape(client) + scrape_jobs(segmenter, tmp_path)[0]
+    lint = subprocess.run([PROMTOOL, "check", "metrics"], input=text, capture_output=True, text=True)
     assert lint.returncode == 0 and not lint.stdout.strip(), lint.stdout + lint.stderr

@@ -146,3 +146,40 @@ images in the day). It does not say which side is wrong.
    and the feedback tools.
 
 Reviews (`sam_corrections_total`) say whether people agree with what is found; see the quality item in [operations.md](operations.md#what-would-come-next-and-what-it-would-not-fix).
+
+## Analysis jobs
+
+These watch the queue ([jobs.md](jobs.md)). The gateway's own metrics come from the pod `sam-gateway`; the worker's from the model app.
+
+### SamGatewayDown
+
+No `up == 1` for the jobs gateway for five minutes. Unlike the model app it should never be at zero: nothing can submit a job or look one up.
+
+1. `kubectl -n sam-app get pods -l app=sam-gateway`, then `describe` (image pull, a failing readiness probe) and `logs`.
+2. Ready is "the queue answers": a gateway that is up but not ready has lost the queue, see *SamJobQueueUnreachable*.
+3. Not scraped though healthy: the second PodMonitor (`sam-gateway` in `infra/observability/operator/podmonitor.yaml`) and its `release` label.
+
+### SamJobQueueUnreachable
+
+The gateway cannot read the queue: submissions get 503 and nobody can follow a job. Jobs already queued are safe (they are on the queue's volume).
+
+1. `kubectl -n sam-app get pods -l app=sam-queue` and `logs`: restarting, out of memory (it is capped at 512 MB of queued images), or the volume not attaching.
+2. `kubectl -n sam-app exec deploy/sam-queue -- valkey-cli ping` should answer `PONG`; `valkey-cli info memory` shows what it holds.
+3. The Service: `kubectl -n sam-app get endpoints sam-queue`. Empty means the pod is not ready.
+
+### SamJobsStuck
+
+The job at the front of the queue has waited over 20 minutes. Waking the app from zero takes minutes (a CPU pod loads three models in about 20 s once cached; a GPU node is a new machine, a large image pull and the same load), so this is not that: nothing is taking jobs.
+
+1. `kubectl -n sam-app get scaledobject sam-app`: READY False means KEDA cannot read a trigger (the queue, or Prometheus for the busy check); `describe` says which. ACTIVE False with jobs waiting means the queue trigger is wrong.
+2. `kubectl -n sam-app get pods -l app=sam-app`: Pending (no GPU node: `kubectl get nodes`, the GPU pool's limit, the device plugin, see [gpu.md](gpu.md)), crash-looping (`logs --previous`), or running but not ready (models still loading).
+3. Running and ready but not taking jobs: it needs `--queue` (`kubectl -n sam-app get deploy sam-app -o yaml | grep queue`) and must reach `sam-queue`; its log says `jobs: could not claim` if not.
+4. A job that crashes every worker is tried three times and then fails, so a single bad image cannot hold this up for long.
+
+### SamJobsFailing
+
+A ticket. Over a quarter of the last hour's finished jobs (at least five) ended as `failed`. The gateway refuses unreadable and oversized images at the door, so these went wrong inside the app.
+
+1. A failed job says why: `GET /api/jobs/<id>` on the gateway has `error`.
+2. The app's log has one `jobs: analysis failed` line per failed attempt with the exception.
+3. Out of memory shows as restarts (see *SamOOMKilled*) and as jobs retried after a lost lease; a bad model version as every job failing at once (see *SamMixedModelVersions*, `make registry-list`).

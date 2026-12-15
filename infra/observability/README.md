@@ -5,9 +5,9 @@ directory is what *watches* it: Prometheus rules, a Grafana dashboard, the manif
 Each alert has a section in [docs/runbook.md](../../docs/runbook.md).
 
 ```
-rules/sam.rules.yaml          recording rules + 16 alerts (promtool format: loads into any Prometheus)
+rules/sam.rules.yaml          recording rules + 20 alerts (promtool format: loads into any Prometheus)
 tests/sam.rules.test.yaml     promtool unit tests: simulated outages, blips, slow requests, a gone pod, drift
-build_dashboard.py            writes dashboards/sam-overview.json (19 panels); --check fails if it is stale
+build_dashboard.py            writes dashboards/sam-overview.json (24 panels); --check fails if it is stale
 dashboards/sam-overview.json  the Grafana dashboard, generated: do not edit by hand
 operator/podmonitor.yaml      scrape the app (job="sam-app")
 operator/render_prometheusrule.py   wraps the rule file as operator/prometheusrule.yaml (--check)
@@ -74,5 +74,10 @@ rules matched nothing), and k3s's cAdvisor has no per-container series (so the m
 **Not verified:** Alertmanager (not installed: alerts are only seen in Prometheus, nothing is routed or sent); the page-level burn alerts on
 real traffic (the unit tests simulate them; the load tests here are too small to reach 14.4x with the minimum request count); the GitHub Actions
 `observability` job (written, never run); and any of it on EKS. The objectives are starting points, not measured from real use.
+
+**Analysis jobs, 2026-12-15** ([docs/jobs.md](../../docs/jobs.md)): the `sam-gateway` PodMonitor was picked up (both targets `up`), the four `sam.jobs`
+rules loaded healthy, and `sam_jobs_queued`, `sam_jobs_oldest_queued_seconds`, `sam_jobs_processed_total` and `sam_jobs_queue_up` returned
+data while 51 jobs were being worked. The promtool tests for the four alerts pass in the cluster and each fails when its threshold, ratio,
+volume guard or `for:` is changed. Not seen firing for real: none of the four job alerts has fired in the cluster.
 
 The dashboard's Grafana is anonymous read-only and `local/values.yaml` is for a laptop only.

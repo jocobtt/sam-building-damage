@@ -44,7 +44,8 @@ def test_the_gpu_overlay_changes_what_it_means_to_and_nothing_else():
     (base_app,), (gpu_app,) = base["containers"], gpu["containers"]
 
     assert "--device=cpu" in base_app["args"] and "--device=cuda" in gpu_app["args"]
-    assert [a for a in gpu_app["args"] if a != "--device=cuda"] == [a for a in base_app["args"] if a != "--device=cpu"]  # the models are the same
+    queue = lambda args: [a for a in args if not a.startswith("--queue=")]  # noqa: E731  (the jobs component adds this one, tested in test_async.py)
+    assert queue([a for a in gpu_app["args"] if a != "--device=cuda"]) == [a for a in base_app["args"] if a != "--device=cpu"]  # the models are the same
     assert gpu_app["resources"]["limits"]["nvidia.com/gpu"] == 1 and "nvidia.com/gpu" not in base_app["resources"]["limits"]
     assert gpu_app["resources"]["limits"]["memory"] == base_app["resources"]["limits"]["memory"]
     assert gpu_app["image"] == base_app["image"]  # infra/app.sh and CI put the real tag in the same place
@@ -74,7 +75,7 @@ def test_the_scaler_scales_the_deployment_that_exists_on_a_metric_the_app_export
     assert scaler["metadata"]["namespace"] == target["metadata"]["namespace"]
     assert scaler["spec"]["minReplicaCount"] == 0 and scaler["spec"]["maxReplicaCount"] == 1  # one model, one accelerator
 
-    kinds = {t["type"]: t["metadata"] for t in scaler["spec"]["triggers"]}
+    kinds = {t["type"]: t["metadata"] for t in scaler["spec"]["triggers"] if t["type"] != "redis"}  # the queue's triggers: test_async.py
     assert set(kinds) == {"cron", "prometheus"}
     assert kinds["cron"]["start"] != kinds["cron"]["end"] and kinds["cron"]["desiredReplicas"] == "1"
     query = kinds["prometheus"]["query"]

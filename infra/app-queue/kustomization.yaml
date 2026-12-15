@@ -1,0 +1,29 @@
+# Analysis jobs (docs/jobs.md): a queue, a gateway that takes jobs while the model pod is at zero, and the model app taking jobs
+# from the queue. A component: add it after infra/app-autoscale, which it extends with the triggers that wake the app when a job
+# arrives (KEDA watching the queue):
+#   components: [../app-autoscale, ../app-queue]
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - queue.yaml
+  - gateway.yaml
+patches:
+  - target: {kind: Deployment, name: sam-app}
+    patch: |-
+      # The app takes jobs from the queue, beside the browser.
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: "--queue=redis://sam-queue:6379/0"}
+      # Scaling down sends SIGTERM: the job in hand gets time to finish (otherwise its lease runs out and it is run again).
+      - {op: add, path: /spec/template/spec/terminationGracePeriodSeconds, value: 180}
+  - target: {kind: ScaledObject, name: sam-app}
+    patch: |-
+      # A job waiting, or one being worked on, keeps the app up; the first one wakes it from zero.
+      - op: add
+        path: /spec/triggers/-
+        value:
+          type: redis
+          metadata: {address: "sam-queue.sam-app.svc.cluster.local:6379", listName: "sam:queue", listLength: "1", activationListLength: "0", databaseIndex: "0"}
+      - op: add
+        path: /spec/triggers/-
+        value:
+          type: redis
+          metadata: {address: "sam-queue.sam-app.svc.cluster.local:6379", listName: "sam:running", listLength: "1", activationListLength: "0", databaseIndex: "0"}

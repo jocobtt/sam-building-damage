@@ -143,6 +143,25 @@ def build():
                [target('sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace="sam-app", container="app"}[$__rate_interval]))', "{{pod}}")], "short",
                description="Each one reloads the models and drops the request in progress. Annotations (the vertical lines) mark process starts."),
     ]
+    p.append(row("Analysis jobs", 48))
+    p += [
+        series("Jobs in the queue", 0, 49, 8,
+               [target('sum(sam_jobs_queued{job="sam-gateway"})', "waiting"), target('sum(sam_jobs_running{job="sam-gateway"})', "being worked on")], "short",
+               description="From the gateway, which is always up, so it is there while the app is at zero. Waiting jobs are what wake the app (KEDA)."),
+        series("Oldest waiting job", 8, 49, 8,
+               [target('max(sam_jobs_oldest_queued_seconds{job="sam-gateway"})', "oldest")], "s",
+               description="How long the job at the front has waited. Waking the app from zero shows as a climb of a few minutes; the SamJobsStuck alert is at 20 minutes.",
+               thresholds=steps(("green", None), ("orange", 600), ("red", 1200)), lines=True),
+        series("Jobs finished, by outcome", 16, 49, 8,
+               [target('sum by (outcome) (increase(sam_jobs_processed_total{job="sam-app"}[$__rate_interval]))', "{{outcome}}")], "short", stack=True,
+               description="done, failed, and retried (a worker lost or an error: put back for another try, up to three). Only while the app is up."),
+        series("Time a job waited before a worker took it", 0, 57, 12,
+               [target(f'histogram_quantile({q}, sum by (le) (rate(sam_job_wait_seconds_bucket{{{APP}}}[$__rate_interval])))', f"p{int(q * 100)}") for q in (0.5, 0.95)], "s",
+               description="Includes waking the app from zero, so a job that arrives out of hours waits minutes, and one that arrives while it is up waits for the jobs ahead of it."),
+        series("Submissions", 12, 57, 12,
+               [target('sum by (result) (increase(sam_jobs_submitted_total{job="sam-gateway"}[$__rate_interval]))', "{{result}}")], "short", stack=True,
+               description="accepted, and what was refused at the door: not_an_image, too_large, queue_full (429)."),
+    ]
     return {
         "uid": "sam-overview", "title": "SAM building finder: overview", "tags": ["sam-plat"], "schemaVersion": 39, "version": 1,
         "editable": True, "graphTooltip": 1, "refresh": "30s", "time": {"from": "now-6h", "to": "now"}, "timezone": "browser",

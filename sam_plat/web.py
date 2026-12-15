@@ -34,6 +34,7 @@ import numpy as np
 from sam_plat import assess as assessing
 from sam_plat import damage
 from sam_plat import damage_feedback
+from sam_plat import jobs, jobs_api
 from sam_plat import feedback as feedbacks
 from sam_plat import monitoring
 from sam_plat import telemetry
@@ -86,6 +87,8 @@ def create_app(
     feedback: Optional[feedbacks.Store] = None,
     monitor: Optional[monitoring.Log] = None,
     structural: Any = None,
+    queue: Any = None,
+    serve_jobs: bool = False,
 ) -> Any:
     """`classifier` (a damage classifier) switches on the before/after mode; `pairs(i, "before"|"after")` are sample pairs for it.
 
@@ -93,6 +96,10 @@ def create_app(
 
     `feedback` (a sam_plat.feedback.Store) lets people fix the buildings in the one-image mode and
     keeps what they fixed; without it the editing tools still work but nothing is written to disk.
+
+    `queue` (a sam_plat.jobs queue) makes this app a worker: once it is up, a thread takes analysis jobs from the queue one at a
+    time, sharing the one model with the browser. With `serve_jobs` it also serves the job routes itself (for a queue in this
+    process); otherwise the gateway (sam_plat/gateway.py) does, in another pod.
     """
     from fastapi import FastAPI, HTTPException, Request, Response
     from fastapi.concurrency import run_in_threadpool
@@ -100,7 +107,18 @@ def create_app(
     from PIL import Image, UnidentifiedImageError
     from pydantic import BaseModel
 
-    app = FastAPI(title="Building finder", docs_url=None, redoc_url=None)
+    starters: List[Callable[[], Any]] = []  # run when the server starts and stops (the job worker)
+    stoppers: List[Callable[[], Any]] = []
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: Any) -> Any:
+        for start in starters:
+            start()
+        yield
+        for stop in stoppers:
+            stop()
+
+    app = FastAPI(title="Building finder", docs_url=None, redoc_url=None, lifespan=lifespan)
     lock = threading.RLock()  # one model, one accelerator: requests take turns
 
     registry = telemetry.Registry()
@@ -223,6 +241,10 @@ def create_app(
             telemetry.event(logging.WARNING, "monitoring: not logged", error=str(error))
 
     def analyze_image(data: bytes, source: str = "upload") -> Dict[str, Any]:
+        return run_analysis(data, source)[2]
+
+    def run_analysis(data: bytes, source: str, keep: bool = True) -> tuple:
+        """Analyse an image. Returns (id, the analysis, the response body); `keep` False leaves it out of the held analyses."""
         try:
             with telemetry.stage("decode_image"):
                 image = Image.open(io.BytesIO(data))
@@ -243,9 +265,10 @@ def create_app(
         buildings_found.observe(analysis.count(float(info.get("threshold") or 0.5)))
         record(analysis, source)
         key = uuid.uuid4().hex
-        remember(key, analysis)
+        if keep:
+            remember(key, analysis)
         width, height = analysis.image.size
-        return {
+        return key, analysis, {
             "id": key,
             "width": width,
             "height": height,
@@ -258,38 +281,38 @@ def create_app(
             ],
         }
 
-    @app.middleware("http")
-    async def observe(request: Request, call_next: Any) -> Any:
-        headers = {name.lower(): value for name, value in request.headers.items()}
-        context = telemetry.begin(headers, stage_seconds)
-        in_flight.inc()
-        start = time.perf_counter()
-        status, route = 500, "unmatched"  # an unhandled error is a 500; paths that match nothing share one label
-        try:
-            with telemetry.server_span(headers, context) as finish:
-                try:
-                    response = await call_next(request)
-                    status = response.status_code
-                finally:
-                    matched = request.scope.get("route")
-                    route = getattr(matched, "path", None) or "unmatched"
-                    finish(request.method, route, status)
-            response.headers["X-Request-ID"] = context.id
-            timing = context.server_timing()
-            if timing:
-                response.headers["Server-Timing"] = timing
-            return response
-        finally:
-            took = time.perf_counter() - start
-            in_flight.dec()
-            requests_total.inc(method=request.method, route=route, status=status)
-            request_seconds.observe(took, method=request.method, route=route)
-            if route not in PROBES:
-                telemetry.event(
-                    logging.WARNING if status >= 500 else logging.INFO, "request",
-                    method=request.method, route=route, status=status, duration_ms=round(took * 1000, 1),
-                    stages={name: round(value * 1000, 1) for name, value in context.stages.items()},
-                )  # fmt: skip
+    if queue is not None:
+        processed = registry.counter("sam_jobs_processed_total", "Jobs this worker has finished with, by outcome: done, retried (put back for another try) or failed.", ["outcome"])
+        job_wait = registry.histogram("sam_job_wait_seconds", "Time a job waited in the queue before this worker took it (includes waking the pod from zero).", buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1200, 3600))
+        job_run = registry.histogram("sam_job_run_seconds", "Time this worker spent on a job.")
+        stop_worker = threading.Event()
+
+        def process_job(data: bytes) -> Dict[str, Any]:
+            """One job: the analysis, then the buildings at the model's own confidence as GeoJSON. Nothing is held for later."""
+            telemetry.begin({}, stage_seconds)  # so this thread's stages (detect, encode, ...) are timed like a request's
+            try:
+                _, analysis, body = run_analysis(data, "job", keep=False)
+            except HTTPException as error:
+                raise jobs.Rejected(str(error.detail))
+            threshold = float(info.get("threshold") or 0.5)
+            with exclusive():
+                found = segmenter.instances(analysis, threshold)
+            body.pop("id")
+            body.update(threshold=threshold, count=len(found), models=model_info(), geojson=vector.to_geojson(found, analysis.georef))
+            return body
+
+        def finished(outcome: str, job: Any, seconds: float) -> None:
+            processed.inc(outcome=outcome)
+            job_wait.observe(max(job.started - job.created, 0.0))
+            job_run.observe(seconds)
+
+        app.state.process_job = process_job
+        starters.append(lambda: threading.Thread(target=jobs.work, args=(queue, process_job, stop_worker), kwargs={"on_done": finished}, daemon=True, name="jobs").start())
+        stoppers.append(stop_worker.set)
+        if serve_jobs:
+            jobs_api.mount(app, queue, registry)
+
+    telemetry.instrument(app, requests_total, request_seconds, in_flight, stage_seconds, PROBES)
 
     @app.get("/healthz")
     async def healthz() -> Dict[str, str]:
@@ -729,6 +752,7 @@ def main() -> None:
     parser.add_argument("--no-feedback", action="store_true", help="don't write anything to disk when a building is added, removed or reviewed")
     parser.add_argument("--monitor", default=".local/monitor", help="folder for the per-image numbers behind drift monitoring (never the images)")
     parser.add_argument("--no-monitor", action="store_true", help="don't log anything about uploaded images")
+    parser.add_argument("--queue", default=os.environ.get("SAM_QUEUE_URL"), help="take analysis jobs from this queue, one at a time, beside the browser: redis://host:port/db (the gateway, sam_plat/gateway.py, is where jobs are submitted), or memory:// for a queue inside this process, which also serves the job routes (docs/jobs.md)")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--encoder-precision", choices=("fp32", "fp16"), default=os.environ.get("SAM_ENCODER_PRECISION", "fp32"), help="fp16 runs SAM's image encoder in half precision on an accelerator: about 1.2x faster and half the memory on an Apple GPU, with masks that differ by under 1 % (docs/operations.md). Off by default")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 inside a container; the app has no login, never expose it)")
@@ -781,7 +805,9 @@ def main() -> None:
         logging.INFO, "ready", seconds=round(time.perf_counter() - loading, 1), device=segmenter.device, host=args.host, port=args.port,
         models={k: info.get(k) for k in (*MODEL_KEYS, "sam")}, feedback=None if store is None else str(store.root), monitor=None if log is None else str(log.root),
     )  # fmt: skip
-    uvicorn.run(create_app(segmenter, info, samples, count, classifier, pairs, pair_count, store, log, structural), host=args.host, port=args.port, log_level="warning")
+    queue = jobs.connect(args.queue) if args.queue else None
+    app = create_app(segmenter, info, samples, count, classifier, pairs, pair_count, store, log, structural, queue, serve_jobs=bool(args.queue) and args.queue.startswith("memory:"))
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

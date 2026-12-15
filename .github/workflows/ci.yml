@@ -96,6 +96,9 @@ jobs:
       - name: The GPU overlay builds
         run: kubectl kustomize infra/app-gpu >/dev/null
 
+      - name: The async-jobs overlay builds
+        run: kubectl kustomize infra/app-async >/dev/null
+
   infra-aws:
     # infra/aws is validated and tested with every provider mocked: no AWS account, credentials or network access to AWS is
     # involved, and nothing is ever planned against a real account here.

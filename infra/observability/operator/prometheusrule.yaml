@@ -304,3 +304,48 @@ spec:
         summary: Buildings found per image changed by more than 2x against the last week
         description: 'Mean detections per image over the last day is {{ $value | printf "%.2f" }} times the 7-day mean. It does not say which one is wrong: the model, the imagery people upload, or a pipeline change. The weekly `monitor` job compares the inputs.'
         runbook: docs/runbook.md#samdetectioncountdrift
+  - name: sam.jobs
+    rules:
+    - alert: SamGatewayDown
+      expr: |
+        absent(up{job="sam-gateway"} == 1)
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: The jobs gateway is not being scraped
+        description: No healthy sam-gateway target for 5 minutes. Nothing can submit a job or look one up. Unlike the model app it is never meant to be at zero.
+        runbook: docs/runbook.md#samgatewaydown
+    - alert: SamJobQueueUnreachable
+      expr: |
+        sam_jobs_queue_up{job="sam-gateway"} == 0
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: The jobs gateway cannot reach its queue
+        description: 'The gateway has not been able to read the queue (Valkey) for 5 minutes: submissions are answered 503 and no job can be followed. The queue pod, its volume or the Service in front of it.'
+        runbook: docs/runbook.md#samjobqueueunreachable
+    - alert: SamJobsStuck
+      expr: |
+        sam_jobs_oldest_queued_seconds{job="sam-gateway"} > 1200
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: A job has been waiting more than 20 minutes for a worker
+        description: 'The oldest queued job has waited {{ $value | humanizeDuration }}. A worker takes a job within seconds once it is up, and waking one from zero takes minutes, so this means nothing is taking jobs: the app is not starting or not scaling up (KEDA, a GPU node that will not come), or it is crashing on what it takes.'
+        runbook: docs/runbook.md#samjobsstuck
+    - alert: SamJobsFailing
+      expr: |
+        sum(increase(sam_jobs_processed_total{job="sam-app", outcome="failed"}[1h]))
+          / sum(increase(sam_jobs_processed_total{job="sam-app"}[1h])) > 0.25
+        and
+        sum(increase(sam_jobs_processed_total{job="sam-app"}[1h])) >= 5
+      for: 15m
+      labels:
+        severity: ticket
+      annotations:
+        summary: More than a quarter of jobs are ending as failed
+        description: '{{ $value | humanizePercentage }} of the jobs finished in the last hour failed (at least 5 finished). The gateway already refuses what it can see is not an image, so these are images or runs that go wrong inside the app.'
+        runbook: docs/runbook.md#samjobsfailing
