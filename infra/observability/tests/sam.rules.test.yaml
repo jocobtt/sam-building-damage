@@ -165,11 +165,13 @@ tests:
   - name: a long wait for the model warns
     interval: 1m
     input_series:
-      # every request waits 60-120 s in the queue
+      # nine in ten requests wait 60-120 s in the queue, one in ten under a minute. (Not "all of them 60-120 s": that puts the
+      # p95 at exactly 117 s, a whole second, and 116.99999 on one CPU architecture is "1m 56s" where 117.00001 on another is
+      # "1m 57s": this test passed on an arm64 laptop and failed on GitHub's x86 runner.)
       - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="30.0"}'
         values: "0x40"
       - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="60"}'
-        values: "0x40"
+        values: "0+0.1x40"
       - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="120"}'
         values: "0+1x40"
       - series: 'sam_stage_seconds_bucket{job="sam-app", stage="queue", le="+Inf"}'
