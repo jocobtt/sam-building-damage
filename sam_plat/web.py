@@ -41,7 +41,12 @@ from sam_plat import telemetry
 from sam_plat import vector
 from sam_plat.segment import FLOOR, MAX_SIDE, Instance, Segmenter
 
-PAGE = Path(__file__).with_name("web.html")
+STATIC = Path(__file__).with_name("static")  # the built React app (frontend/); `make ui` writes it
+NOT_BUILT = (
+    "<!DOCTYPE html><title>Building finder</title><body style=\"font:16px system-ui;max-width:40em;margin:3em auto\">"
+    "<h1>The page has not been built</h1><p>The API is up, but the browser page is built from <code>frontend/</code>. "
+    "Run <code>make ui</code> (needs Node 20 or later) and reload.</p></body>"
+)
 MAX_UPLOAD = 40 * 1024 * 1024
 KEEP_IMAGES = 4  # analyses held in memory (each keeps one SAM embedding per window)
 MODEL_KEYS = ("detector", "decoder", "damage", "structural")
@@ -104,6 +109,7 @@ def create_app(
     from fastapi import FastAPI, HTTPException, Request, Response
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import HTMLResponse
+    from fastapi.staticfiles import StaticFiles
     from PIL import Image, UnidentifiedImageError
     from pydantic import BaseModel
 
@@ -328,9 +334,15 @@ def create_app(
     async def metrics() -> Response:
         return Response(registry.render(), media_type="text/plain; version=0.0.4; charset=utf-8")
 
+    if (STATIC / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")  # hashed file names: the build changes them
+
     @app.get("/", response_class=HTMLResponse)
-    def index() -> str:
-        return PAGE.read_text()
+    def index() -> Any:
+        page = STATIC / "index.html"
+        if not page.is_file():
+            return HTMLResponse(NOT_BUILT, status_code=503)
+        return HTMLResponse(page.read_text(), headers={"Cache-Control": "no-cache"})  # it names the current assets
 
     @app.get("/api/info")
     def get_info() -> Dict[str, Any]:

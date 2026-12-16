@@ -9,7 +9,7 @@ ZENML_NAMESPACE := $(call platform,ZENML_NAMESPACE)
 STACK_LOCAL     := $(call platform,STACK_LOCAL)
 STACK_K8S       := $(call platform,STACK_K8S)
 
-.PHONY: help sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings obs-build obs-test obs-up obs-down obs-test-cluster gpu-image keda-up keda-down deploy-async
+.PHONY: help ui ui-dev ui-test sync up stack stack-k8s promote-models deploy-app undeploy-app dashboard dashboard-stop mlflow-ui smoke-local smoke-k8s train-local train-k8s train-detector-local train-damage-local app app-damage monitor retrain-check retrain-check-run feedback-report export-feedback export-feedback-damage retrain-detector-local retrain-damage-local test status purge load-test lifecycle-demo registry-list rollback encode-profile encode-savings obs-build obs-test obs-up obs-down obs-test-cluster gpu-image keda-up keda-down deploy-async
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  \033[1m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -72,10 +72,23 @@ DAMAGE ?= building-damage-xbd-context-e4
 STRUCTURAL ?= building-damage-structural
 DECODER  ?= sam-buildings-whu
 PORT ?= 8000
-app: ## browser app on http://localhost:$(PORT) (8000) using the production detector and decoder of the active stack (DETECTOR=, DECODER=, PORT=)
+UI_SOURCES := $(shell find frontend/src -type f 2>/dev/null) $(wildcard frontend/index.html frontend/package.json frontend/package-lock.json frontend/vite.config.ts frontend/tsconfig.json)
+
+ui: sam_plat/static/index.html ## build the browser page (React, in frontend/; needs Node 20.19+ or 22.12+); only rebuilds when its sources changed
+
+sam_plat/static/index.html: $(UI_SOURCES)
+	cd frontend && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --ignore-scripts --no-audit --no-fund; } && npm run build
+
+ui-dev: ## the page with hot reload on http://localhost:5173, talking to `make app` on port 8000
+	cd frontend && { [ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund; } && npm run dev
+
+ui-test: ## the page's type check and tests (no server, no models)
+	cd frontend && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --ignore-scripts --no-audit --no-fund; } && npm run typecheck && npm test
+
+app: ui ## browser app on http://localhost:$(PORT) (8000) using the production detector and decoder of the active stack (DETECTOR=, DECODER=, PORT=)
 	uv run python -m sam_plat.web --detector $(DETECTOR) --decoder $(DECODER) --port $(PORT)
 
-app-damage: ## the app with the before/after damage mode, on the xBD models: finder, decoder, overall classifier and the roofs-and-walls one (DETECTOR_XBD=, DECODER_XBD=, DAMAGE=, STRUCTURAL=, PORT=)
+app-damage: ui ## the app with the before/after damage mode, on the xBD models: finder, decoder, overall classifier and the roofs-and-walls one (DETECTOR_XBD=, DECODER_XBD=, DAMAGE=, STRUCTURAL=, PORT=)
 	uv run python -m sam_plat.web --detector $(DETECTOR_XBD) --decoder $(DECODER_XBD) --damage $(DAMAGE) --structural $(STRUCTURAL) --port $(PORT)
 
 monitor: ## is the app being used on images unlike the detector's data? reads .local/monitor, reports input and detection drift (configs/monitor.yaml)

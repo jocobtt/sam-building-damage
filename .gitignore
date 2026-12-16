@@ -31,3 +31,7 @@ mlruns/
 *.tfvars.json
 crash.log
 infra/aws/backend.tf
+
+# The browser page: built from frontend/ by `make ui`, never committed
+sam_plat/static/
+frontend/node_modules/

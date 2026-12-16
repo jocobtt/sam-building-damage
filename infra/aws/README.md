@@ -3,7 +3,7 @@
 `infra/k8s`, `infra/helm` and `infra/app` run the platform on a laptop (Rancher Desktop). This folder is the cloud layer under them:
 the network, the cluster, the node autoscaler, the artifact store and the image registry, as OpenTofu/Terraform.
 
-> **Status:** `tofu validate`, `tofu test` (every provider mocked), `tflint` and a `trivy config` scan pass. Read the plan before applying.
+> Read the plan before applying: it creates resources that cost money.
 
 ```mermaid
 flowchart LR

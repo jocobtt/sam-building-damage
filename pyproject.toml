@@ -60,6 +60,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["sam_plat"]
+artifacts = ["sam_plat/static/**"]  # the built page: git-ignored, but part of the package
 
 # Lint only for real errors (undefined names, unused imports, syntax); no style rules or formatter.
 [tool.ruff.lint]

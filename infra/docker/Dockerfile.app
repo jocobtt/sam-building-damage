@@ -2,6 +2,16 @@
 # Built by infra/app.sh (`make deploy-app`). Unlike the pipeline-dependency image (Dockerfile), the code is
 # baked in, because this one serves traffic and has nothing fetching it at start.
 ARG PYTHON_VERSION=3.11
+
+# The browser page: React, built once here so the image needs no Node at run time. `npm ci` installs exactly what
+# frontend/package-lock.json says; the build type-checks first.
+FROM node:22-slim AS ui
+WORKDIR /ui
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY frontend ./
+RUN npm run build -- --outDir /ui/dist --emptyOutDir
+
 FROM python:${PYTHON_VERSION}-slim
 
 # Keep the uv tag in step with the uv that writes uv.lock.
@@ -45,6 +55,7 @@ RUN case "$TORCH_BACKEND" in \
 # Last, so a code change rebuilds only these layers.
 COPY run.py ./
 COPY sam_plat ./sam_plat
+COPY --from=ui /ui/dist ./sam_plat/static
 COPY configs ./configs
 COPY infra/platform.env ./infra/platform.env
 

@@ -46,12 +46,12 @@ All on data the models never trained on; details, ranges and caveats in [docs/ev
 - **Operating it:** `/healthz` `/readyz` `/metrics` (Prometheus), request ids and `Server-Timing` on every answer, structured JSON access logs, OpenTelemetry spans (no exporter
   shipped), pinned model versions, one-command rollback, and a load test. One request is served at a time: p50 2.9 s alone, and waiting grows with the clients; SAM's encoder is 97 % of the compute, and encoding only the windows that hold a box plus an opt-in fp16 encoder cut it by 1.4x to 1.7x on held-out images. Alerts, a Grafana dashboard and a runbook for those metrics, tested with promtool and run on the local cluster, are in [infra/observability](infra/observability/README.md). See [docs/operations.md](docs/operations.md).
 - **Cloud layer (`infra/aws`):** OpenTofu for VPC, EKS, Karpenter (spot-first CPU pool, optional GPU pool), an encrypted artifact bucket, ECR and least-privilege Pod Identity roles.
-  Validated and tested with mocked providers. See [infra/aws/README.md](infra/aws/README.md).
+  See [infra/aws/README.md](infra/aws/README.md).
 - **An offline test suite** that runs on a throwaway ZenML store, with tiny random models.
 
 ## Try it
 
-Everything runs on a Mac (Apple Silicon uses the GPU). No cluster or Docker is needed for the local path.
+Everything runs on a Mac (Apple Silicon uses the GPU). No cluster or Docker is needed for the local path. The browser page is React and TypeScript in `frontend/`; `make app` builds it (so Node is needed), `make ui-dev` runs it with hot reload and `make ui-test` runs its tests.
 
 ```bash
 make stack                 # register the local stack (Enter skips the optional Hugging Face token)
@@ -59,7 +59,7 @@ make test                  # offline tests; no data or network
 make train-local           # fine-tune the SAM decoder on aerial buildings (about 30 minutes, 6 GB download)
 make train-detector-local  # train the building finder that gives SAM its boxes (about 15 minutes, reuses that download, plus an 81 MB base model)
 make registry-list MODEL=building-detector   # note the version number and whether it passed its gate
-make app DETECTOR=building-detector DECODER=sam-buildings   # browser app on http://localhost:8000
+make app DETECTOR=building-detector DECODER=sam-buildings   # browser app on http://localhost:8000 (builds the page first: needs Node 20.19+ or 22.12+)
 make lifecycle-demo        # train, gate, serve, observe, review, retrain, gate, roll back: offline, synthetic, ~10 s
 make help                  # everything else
 ```

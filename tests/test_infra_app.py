@@ -98,7 +98,7 @@ def test_the_image_gets_everything_the_app_and_job_run():
     allowed = {line[1:] for line in (DOCKER / "Dockerfile.app.dockerignore").read_text().splitlines() if line.startswith("!")}
     copied = {src.rstrip("/").removeprefix("./") for src in re.findall(r"^COPY (?!--)(\S+(?: \S+)*?) \./?\S*$", dockerfile, re.M) for src in src.split()}
     assert {"pyproject.toml", "uv.lock", "run.py", "sam_plat", "configs", "infra/platform.env"} <= copied  # run.py reads platform.env
-    assert copied <= allowed
+    assert {c for c in copied if c not in allowed and c.split("/")[0] not in allowed} == set()  # a file inside an allowed folder is allowed
 
 
 def test_the_jobs_stack_is_registered_with_the_clusters_artifact_store(p):

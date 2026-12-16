@@ -91,7 +91,7 @@ sam_plat/
   feedback.py            building corrections made in the app: edit state, the log, precision/recall from reviews, export (no ZenML imports)
   monitoring.py          per-image numbers the app logs, and the drift comparison against a reference (no ZenML imports)
   damage_feedback.py     damage grades corrected in the app: label masks, confusion and intervals from reviews, export (no ZenML imports)
-  web.py, web.html       the browser app (see Browser app)
+  web.py                 the browser app's server (see Browser app); its page is built from frontend/ (React, TypeScript) into sam_plat/static
 infra/
   platform.env           single source of truth: versions, hosts, ports, namespaces, names
   lib.sh                 shared bash helpers (preflight, version check)
