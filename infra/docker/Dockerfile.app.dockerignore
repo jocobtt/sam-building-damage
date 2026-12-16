@@ -4,6 +4,9 @@
 !uv.lock
 !run.py
 !sam_plat
+!frontend
+frontend/node_modules
+sam_plat/static
 !configs
 !infra/platform.env
 **/__pycache__

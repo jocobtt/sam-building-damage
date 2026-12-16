@@ -83,8 +83,45 @@ def client(segmenter):
     return TestClient(create_app(segmenter, info, lambda i: tiles[i], len(tiles)))
 
 
-def test_page_and_info(client):
-    assert "Building finder" in client.get("/").text
+@pytest.fixture()
+def built_page(tmp_path, monkeypatch):
+    """A stand-in for the output of `make ui`: an index that names one hashed asset."""
+    from sam_plat import web
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "index-abc123.js").write_text("console.log('ui')")
+    (tmp_path / "index.html").write_text('<!DOCTYPE html><title>Building finder</title><script src="/assets/index-abc123.js"></script>')
+    monkeypatch.setattr(web, "STATIC", tmp_path)
+    return tmp_path
+
+
+def test_the_built_page_and_its_assets_are_served(segmenter, built_page):
+    from fastapi.testclient import TestClient
+
+    from sam_plat.web import create_app
+
+    client = TestClient(create_app(segmenter, {"detector": "d v1"}))
+    page = client.get("/")
+    assert page.status_code == 200 and "Building finder" in page.text and "/assets/index-abc123.js" in page.text
+    assert page.headers["cache-control"] == "no-cache"  # the index names the current assets, so it must not go stale
+    script = client.get("/assets/index-abc123.js")
+    assert script.status_code == 200 and "console.log" in script.text
+    assert client.get("/assets/missing.js").status_code == 404
+
+
+def test_without_a_build_the_page_says_how_to_make_one(segmenter, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sam_plat import web
+
+    monkeypatch.setattr(web, "STATIC", tmp_path / "nothing-here")
+    client = TestClient(web.create_app(segmenter, {"detector": "d v1"}))
+    page = client.get("/")
+    assert page.status_code == 503 and "make ui" in page.text
+    assert client.get("/healthz").status_code == 200 and client.get("/api/info").status_code == 200  # the API does not wait for the page
+
+
+def test_info(client):
     info = client.get("/api/info").json()
     assert info["detector"] == "d v1" and info["samples"] == 3 and info["device"] == "cpu"
 
@@ -245,9 +282,3 @@ def test_without_a_structural_classifier_there_is_no_roofs_view(compare_client):
     assert "structural" not in result and "structural_name" not in result["buildings"][0]
     assert compare_client.get(f"/api/compare/{result['id']}/overlay.png?view=structural").status_code == 404
     assert compare_client.get(f"/api/compare/{result['id']}/overlay.png?minimum=1").status_code == 200  # the filter works on the overall grade
-
-
-def test_the_page_has_the_roofs_and_walls_switch(compare_client):
-    page = compare_client.get("/").text
-    for token in ("viewStructural", "onlyDamaged", "view=structural", "Roofs and walls", "structural_view"):
-        assert token in page
