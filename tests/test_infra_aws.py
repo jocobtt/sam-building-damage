@@ -116,3 +116,19 @@ def test_the_eks_module_passes_the_version_through_and_both_module_calls_agree()
     main = (AWS / "main.tf").read_text() + (AWS / "karpenter.tf").read_text()
     versions = set(re.findall(r'source\s*=\s*"terraform-aws-modules/eks/aws[^"]*"\s*version\s*=\s*"([^"]+)"', main))
     assert versions == {"21.30.2"}, versions  # the cluster and the Karpenter sub-module move together
+
+
+def test_the_required_opentofu_version_is_one_that_ci_runs():
+    """versions.tf must not promise releases nobody tried: its floor is at most the version CI pins, and the pin
+    is at least the floor (so a bump of one without the other fails here)."""
+    floor = re.search(r'required_version\s*=\s*">=\s*([\d.]+)"', (AWS / "versions.tf").read_text())
+    pinned = re.search(r'tofu_version:\s*"([\d.]+)"', (ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    assert floor and pinned, "required_version or the CI tofu_version could not be read"
+
+    def parts(version):
+        return tuple(int(p) for p in version.split("."))
+
+    assert parts(floor.group(1)) <= parts(pinned.group(1)), "the floor is above the version CI tests with"
+    assert parts(floor.group(1))[:2] == parts(pinned.group(1))[:2], (
+        "the floor and the CI pin are different minor versions: nothing in between has been run"
+    )

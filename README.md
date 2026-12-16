@@ -54,13 +54,25 @@ All on data the models never trained on; details, ranges and caveats in [docs/ev
 Everything runs on a Mac (Apple Silicon uses the GPU). No cluster or Docker is needed for the local path.
 
 ```bash
-make stack          # register the local stack (Enter skips the optional Hugging Face token)
-make test           # offline tests; no data or network
-make train-local    # fine-tune the SAM decoder on aerial buildings (about 30 minutes, 6 GB download)
-make app            # browser app on http://localhost:8000
-make lifecycle-demo # train, gate, serve, observe, review, retrain, gate, roll back: offline, synthetic, ~10 s
-make help           # everything else
+make stack                 # register the local stack (Enter skips the optional Hugging Face token)
+make test                  # offline tests; no data or network
+make train-local           # fine-tune the SAM decoder on aerial buildings (about 30 minutes, 6 GB download)
+make train-detector-local  # train the building finder that gives SAM its boxes (about 15 minutes, reuses that download, plus an 81 MB base model)
+make registry-list MODEL=building-detector   # note the version number and whether it passed its gate
+make app DETECTOR=building-detector DECODER=sam-buildings   # browser app on http://localhost:8000
+make lifecycle-demo        # train, gate, serve, observe, review, retrain, gate, roll back: offline, synthetic, ~10 s
+make help                  # everything else
 ```
+
+Two things to know before `make app`:
+
+- **The finder may be refused by its gate.** The gate wants F1 0.5 on held-out tiles. With the default config (600 training tiles, 12 epochs) the detector scored 0.46
+  in one run, so it is registered but not promoted, and the app has no production finder to load. If `make registry-list` shows `refused`, either train it longer
+  (`epochs` and `n_train` in `configs/detector.yaml`) or promote that version by hand, knowing it is a weaker finder:
+  `uv run python -m sam_plat.registry promote building-detector --to <version> --force`.
+  The decoder (`sam-buildings`, Dice about 0.86) passes its gate and needs nothing by hand.
+- **`make app` without arguments is not the quick start.** Its defaults (`building-detector-whu`, `sam-buildings-whu`) are the WHU-trained models behind the numbers
+  in this README, which need a separate dataset and training run (see the [manual](docs/manual.md)).
 
 The before/after damage app needs the xBD models, which need the xBD data (several GB, non-commercial licence): see the
 [manual](docs/manual.md) for the downloads and `make app-damage`.

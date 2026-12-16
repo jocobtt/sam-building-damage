@@ -83,7 +83,7 @@ the node selectors or tolerations of GPU pods. The manifests in `infra/app` stil
 
 ```bash
 tofu fmt -check -recursive && tofu init -backend=false && tofu validate
-tofu test                                   # 7 plan-time tests; providers are mocked, no account is touched
+tofu test                                   # 10 plan-time tests (OpenTofu 1.13 or later; CI runs 1.13.10); providers are mocked, no account is touched
 tflint
 trivy config --skip-dirs .terraform .       # two accepted findings in the modules: see .trivyignore
 helm lint charts/karpenter-nodes
