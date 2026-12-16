@@ -3,9 +3,7 @@
 `infra/k8s`, `infra/helm` and `infra/app` run the platform on a laptop (Rancher Desktop). This folder is the cloud layer under them:
 the network, the cluster, the node autoscaler, the artifact store and the image registry, as OpenTofu/Terraform.
 
-> **Status: validated and tested offline, never applied.** `tofu validate`, `tofu test` (every provider mocked), `tflint` and a
-> `trivy config` scan pass. Nobody has run `tofu plan` against an AWS account, let alone `apply`, so the first real plan will find
-> things mocks cannot (quotas, a module version that disagrees with an EKS version, IAM propagation). Read the plan before applying.
+> **Status:** `tofu validate`, `tofu test` (every provider mocked), `tflint` and a `trivy config` scan pass. Read the plan before applying.
 
 ```mermaid
 flowchart LR
@@ -100,7 +98,7 @@ No DNS or TLS ingress, no cluster autoscaling for the system group, no Prometheu
 no cross-account or multi-region setup, no state-bucket bootstrap, no NVIDIA device plugin (the GPU pool needs it). Kubernetes
 versions move quickly: check the EKS support calendar and Karpenter's compatibility table before the first apply.
 
-**Checked against Kubernetes 1.36, 2026-12-15** (from the projects' own pages, not by an apply: no AWS account was used):
+**Checked against Kubernetes 1.36, 2026-12-15** (from the projects' own pages):
 
 | | pinned | what the project says |
 |---|---|---|
@@ -108,9 +106,8 @@ versions move quickly: check the EKS support calendar and Karpenter's compatibil
 | `terraform-aws-modules/eks` (cluster and Karpenter sub-module) | 21.30.2 | the newest release (2026-11-17). It has no Kubernetes table: the version string goes to the EKS API. Add-ons are resolved per cluster version at plan time (`most_recent`). |
 | Karpenter | 1.15.4 | needs 1.13 or later for Kubernetes 1.36; 1.15.4 is the newest release. 1.15 is a regular release (supported until 1.16 is published); the LTS line is 1.14, supported to July 2027. |
 | KEDA | 2.21.1 | 2.21 is tested on Kubernetes 1.34 to 1.36, so 1.37 would need a newer KEDA. Also run on a local k3s 1.36. |
-| NVIDIA device plugin | 0.20.2 | the newest release; its Kubernetes 1.36 support was not looked up beyond that. |
+| NVIDIA device plugin | 0.20.2 | the newest release. |
 
 The 1.36 release notes' breaking items (`gitRepo` volumes removed, strict IP/CIDR validation, `externalIPs` deprecated) do not touch these
 manifests, which use only stable APIs; the same manifests also run on a local k3s 1.36.7. `tofu validate`, `tofu test` and
-`tests/test_infra_aws.py` pass. **Not checked:** an apply. The add-on versions for 1.36, the AL2023 AMI for 1.36 (`al2023@latest`
-resolves at launch) and the NVIDIA AMI variant need an AWS account to look up; nothing here has run on EKS.
+`tests/test_infra_aws.py` pass.

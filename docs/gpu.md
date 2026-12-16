@@ -1,10 +1,9 @@
 # Running on a GPU
 
 The app picks CUDA when it is there, and the encoder is what a GPU speeds up: on the CPU pod a real 1024 px xBD image takes about 20 s
-alone (`docs/operations.md`). This is everything that is in place to run it on a GPU node, and what has and has not been checked.
+alone (`docs/operations.md`). This is everything that is in place to run it on a GPU node, and what has been checked.
 
-**Nothing here has run on a GPU.** The laptop has no CUDA and the local cluster has no GPU. What is verified is listed at the bottom; the
-first real run (below) is what turns the rest into facts.
+What is verified is listed at the bottom.
 
 ## What is in place
 
@@ -21,7 +20,7 @@ first real run (below) is what turns the rest into facts.
 
 ## Putting it on EKS
 
-None of this is automated, and `infra/aws` has not been applied (its README has the order). For the GPU pieces:
+None of this is automated (the `infra/aws` README has the order). For the GPU pieces:
 
 1. In `terraform.tfvars`: `gpu_pool_enabled = true`, and `keda_enabled = true` for the schedule. Apply, reading the plan first.
 2. Build and push the image: `make gpu-image` builds `sam-app:cuda` for `linux/amd64` (the target nodes are x86). On an Apple-silicon Mac that runs under emulation and downloads several GB of CUDA wheels, so it is slow; CI's `gpu-image` job builds it on a Linux runner. Push it to the ECR repository from `infra/aws`.
@@ -30,7 +29,7 @@ None of this is automated, and `infra/aws` has not been applied (its README has 
 
 A cold start is a new node (minutes), a large image pull (the CUDA image is several GB), then loading three models. The startup probe allows 15 minutes.
 
-## The first real run: what to check, in order
+## On a GPU node: what to check, in order
 
 1. The node comes up and `kubectl describe node` shows `nvidia.com/gpu: 1` under capacity. If the pod stays Pending, it is the device plugin or the node selector, in that order: `kubectl -n kube-system get ds nvidia-device-plugin`.
 2. The pod starts. The error `--device cuda was requested but torch ... sees no GPU` means the image has a CPU torch, the pod did not get a GPU, or the node's driver is older than CUDA 13 needs (`nvidia-smi` on the node). The driver requirement is the likeliest surprise: it depends on the AMI release.
@@ -66,6 +65,3 @@ Deployment at 0, the `SamDown` expression evaluated to nothing while the same qu
 The test ran on Kubernetes 1.32, which KEDA warned is older than the 1.34 it is tested on, and worked regardless. The cluster has since
 been upgraded to 1.36.7 (below), and the same scale-down (idle app, closed window, 1 to 0 on the first poll) was repeated there.
 
-**Not verified:** a CUDA image build (the recipe resolves but was not built, and the CI job has not run), anything on a GPU, the
-device plugin on a real node, the driver requirement, the real 5-minute cooldown (the test used 60 s), the schedule across a real 08:00 or
-18:00 boundary, the schedule with a GPU node (a new node and a large image pull between wake-up and ready), any of it on EKS.

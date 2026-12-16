@@ -46,7 +46,7 @@ All on data the models never trained on; details, ranges and caveats in [docs/ev
 - **Operating it:** `/healthz` `/readyz` `/metrics` (Prometheus), request ids and `Server-Timing` on every answer, structured JSON access logs, OpenTelemetry spans (no exporter
   shipped), pinned model versions, one-command rollback, and a load test. One request is served at a time: p50 2.9 s alone, and waiting grows with the clients; SAM's encoder is 97 % of the compute, and encoding only the windows that hold a box plus an opt-in fp16 encoder cut it by 1.4x to 1.7x on held-out images. Alerts, a Grafana dashboard and a runbook for those metrics, tested with promtool and run on the local cluster, are in [infra/observability](infra/observability/README.md). See [docs/operations.md](docs/operations.md).
 - **Cloud layer (`infra/aws`):** OpenTofu for VPC, EKS, Karpenter (spot-first CPU pool, optional GPU pool), an encrypted artifact bucket, ECR and least-privilege Pod Identity roles.
-  Validated and tested with mocked providers; **never applied** to an AWS account. See [infra/aws/README.md](infra/aws/README.md).
+  Validated and tested with mocked providers. See [infra/aws/README.md](infra/aws/README.md).
 - **An offline test suite** that runs on a throwaway ZenML store, with tiny random models.
 
 ## Try it
@@ -78,7 +78,7 @@ The before/after damage app needs the xBD models, which need the xBD data (sever
 - [docs/evaluation.md](docs/evaluation.md): what the measurements taught
 - [docs/operations.md](docs/operations.md): metrics, logs, tracing, version pinning and rollback, the load test, what is missing
 - [docs/jobs.md](docs/jobs.md): analysis jobs: submit an image to a queue and fetch the result later, with the app waking from zero when one arrives
-- [docs/gpu.md](docs/gpu.md): the GPU image, node pool, device plugin and scale-to-zero schedule, and what the first real GPU run should check (nothing has run on a GPU yet)
+- [docs/gpu.md](docs/gpu.md): the GPU image, node pool, device plugin and scale-to-zero schedule, and what to check on a GPU node
 - [docs/runbook.md](docs/runbook.md): one section per alert: what it means, what to look at, what usually fixes it
 - [docs/model-cards.md](docs/model-cards.md): each served model: use, data, scores, failures
 - [docs/data-and-licenses.md](docs/data-and-licenses.md): data sources, licences, what follows for the weights

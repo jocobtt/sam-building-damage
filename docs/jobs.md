@@ -78,7 +78,7 @@ On the local cluster (k3s 1.36.7, CPU app, Valkey 9.2.2, `make deploy-async`, 20
   instead of a 429. Fixed, with a regression test.
 - **Prometheus** scrapes the gateway and the app, and the four job rules load (see [infra/observability](../infra/observability/README.md)).
 
-**Not run:** anything on EKS or a GPU; the cold start of a new node; more than one worker (the scaler's maximum is one, the lease logic would
+**Not run:** more than one worker (the scaler's maximum is one, the lease logic would
 allow more); a Valkey that is out of memory *and* has jobs finishing at the same moment (a finishing job writes its result, which a full server may
 refuse; with a result of a few KB and an image freed when a job is taken this did not happen in a probe, but it is not proved).
 

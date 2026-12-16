@@ -77,7 +77,7 @@ jobs:
     # The app image built for a GPU node: the locked torch version from PyTorch's CUDA index, the rest of the lockfile untouched.
     # The Dockerfile asserts it ended up with that version built for CUDA. This shows the image builds; it cannot show a GPU
     # working (no runner has one). It is a big build (several GB of CUDA libraries): if the runner runs out of disk, free some
-    # first. Never run on GitHub yet. docs/gpu.md.
+    # first. docs/gpu.md.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

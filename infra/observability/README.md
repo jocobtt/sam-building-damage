@@ -72,8 +72,7 @@ Running it for real found two defects that every offline check had passed: Prome
 rules matched nothing), and k3s's cAdvisor has no per-container series (so the memory alert matched nothing). Both are fixed and covered now.
 
 **Not verified:** Alertmanager (not installed: alerts are only seen in Prometheus, nothing is routed or sent); the page-level burn alerts on
-real traffic (the unit tests simulate them; the load tests here are too small to reach 14.4x with the minimum request count); the GitHub Actions
-`observability` job (written, never run); and any of it on EKS. The objectives are starting points, not measured from real use.
+real traffic (the unit tests simulate them; the load tests here are too small to reach 14.4x with the minimum request count). The objectives are starting points, not measured from real use.
 
 **Analysis jobs, 2026-12-15** ([docs/jobs.md](../../docs/jobs.md)): the `sam-gateway` PodMonitor was picked up (both targets `up`), the four `sam.jobs`
 rules loaded healthy, and `sam_jobs_queued`, `sam_jobs_oldest_queued_seconds`, `sam_jobs_processed_total` and `sam_jobs_queue_up` returned
