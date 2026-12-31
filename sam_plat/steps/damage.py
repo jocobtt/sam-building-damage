@@ -42,14 +42,21 @@ def sample_buildings(
     seed: int,
     focus: str = "all",
     kinds: Optional[List[str]] = None,
+    precut: bool = False,
+    exclude: Optional[List[str]] = None,
 ) -> Tuple[Annotated[bytes, "train_buildings"], Annotated[bytes, "val_buildings"]]:
     """Before/after crops of buildings from the train and validation pairs, at most `max_per_class` of each level for training.
 
     `kinds` keeps only some kinds of disaster (see damage.KIND), and `focus="building"` greys out everything but each footprint.
+    `precut` reads a folder of crops from experiments/prepare_xbd_buildings.py instead of pairs; `exclude` then leaves disasters out of training.
     """
     crop = damage.Crop(size=crop_size, context=context, focus=focus)
-    train = damage.sample_buildings(dataset_name, "train", max_per_class, seed, crop=crop, kinds=kinds)
-    val = damage.sample_buildings(dataset_name, val_split, max_val_per_class, seed, crop=crop, kinds=kinds)
+    if precut:
+        train = damage.precut_buildings(dataset_name, "train", max_per_class, seed, crop, exclude or ())
+        val = damage.precut_buildings(dataset_name, val_split, max_val_per_class, seed, crop)
+    else:
+        train = damage.sample_buildings(dataset_name, "train", max_per_class, seed, crop=crop, kinds=kinds)
+        val = damage.sample_buildings(dataset_name, val_split, max_val_per_class, seed, crop=crop, kinds=kinds)
     missing = [name for name, n in counts(train[1]).items() if n < 2]
     if missing:
         raise ValueError(f"{dataset_name} has almost no training buildings with damage level(s) {missing}")
@@ -71,16 +78,21 @@ def train_classifier(
     seed: int,
     device: str,
     focus: str = "all",
+    varied: bool = False,
+    undamaged_bias: float = 0.0,
 ) -> Annotated[bytes, "classifier_weights"]:
     import mlflow
 
     from sam_plat import modeling
 
     device = modeling.pick_device(device)
-    model = damage.load_base(model_name, damage.Crop(size=crop_size, context=context, focus=focus)).to(device)
+    train = damage.data_from_bytes(train_buildings)
+    classes = max(len(damage.LEVELS), int(train[1].max()) + 1)  # one more if the data shows things that are no building
+    model = damage.load_base(model_name, damage.Crop(size=crop_size, context=context, focus=focus), classes, undamaged_bias).to(device)
     mlflow.log_params(
         {"model_name": model_name, "epochs": epochs, "batch_size": batch_size,
-         "learning_rate": learning_rate, "jitter": jitter, "crop_size": crop_size, "context": context, "seed": seed, "device": device}  # fmt: skip
+         "learning_rate": learning_rate, "jitter": jitter, "crop_size": crop_size, "context": context, "seed": seed, "device": device,
+         "varied": varied, "undamaged_bias": undamaged_bias, "classes": classes}  # fmt: skip
     )
 
     def on_epoch(epoch: int, loss: float, result: Dict[str, float]) -> None:
@@ -88,8 +100,8 @@ def train_classifier(
         print(f"epoch {epoch + 1}/{epochs}  loss {loss:.3f}  val macro-F1 {result['macro_f1']:.3f}  accuracy {result['accuracy']:.3f}")
 
     best_state, best = damage.train_classifier(
-        model, damage.data_from_bytes(train_buildings), damage.data_from_bytes(val_buildings),
-        epochs=epochs, batch_size=batch_size, learning_rate=learning_rate, seed=seed, jitter=jitter, on_epoch=on_epoch,
+        model, train, damage.data_from_bytes(val_buildings),
+        epochs=epochs, batch_size=batch_size, learning_rate=learning_rate, seed=seed, jitter=jitter, varied=varied, on_epoch=on_epoch,
     )  # fmt: skip
     log_metadata(metadata={"best_val_macro_f1": best["macro_f1"]})
     return damage.weights_to_bytes(model, best_state)

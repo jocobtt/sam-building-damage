@@ -20,7 +20,37 @@ A decoder only works with the encoder it was trained on (`facebook/sam-vit-base`
 
 ---
 
-## `building-detector-xbd-more` v1: the building finder for satellite imagery
+## `building-detector-xbd-outlines` v1: the building finder for satellite imagery
+
+| | |
+|---|---|
+| What | RT-DETR (`PekingU/rtdetr_r18vd`) fine-tuned to put one box on each building, touching ones included |
+| Use | proposing boxes for SAM on 0.5 m-class satellite imagery like xBD's |
+| Not for | aerial photos at 0.3 m (use a WHU-trained finder), other sensors, counting buildings |
+| Trained on | 1,500 tiles of 512 px from the before images of 664 xBD train pairs, labelled with xBD's original outlines; 10 epochs, lr 1e-4; about 32 minutes (`configs/detector-xbd-outlines.yaml`) |
+| Registry | artifact `detector_weights`; recommended confidence 0.5 (stored as `confidence_threshold`; the app uses it as its default) |
+
+**Validation** (300 tiles, confidence 0.5): precision 0.72, recall 0.74, F1 0.73, on separate buildings.
+
+**Fresh pairs, in the whole chain** (a building is found at IoU 0.5, one to one), against `building-detector-xbd-more` with the windows it used:
+
+| | familiar disasters | unseen disasters |
+|---|---|---|
+| labelled buildings found | 0.42 → **0.71** | 0.51 → **0.69** |
+| returned buildings that are real | 0.77 → 0.71 | 0.82 → 0.75 |
+| grade right, of all labelled buildings | 0.31 → **0.56** | 0.38 → **0.50** |
+
+**Four looks.** The app has it look at each image four ways and averages the scores, which finds 0.73 and 0.72 (from 0.71 and 0.69) with as few false buildings. It then shows boxes from 0.46, not the 0.5 stored with
+the weights. The figures above are from one look.
+
+**Known failures.** About 3 buildings in 10 are missed, more among small ones (validation recall 0.41 under 400 px), and in some places most: it finds 0.27 at the Sunda tsunami, 0.49 in Mexico City,
+0.53 in Nepal. It returns more false buildings than the finder it replaces, which made more of the chain's "major or destroyed" flags wrong; `building-damage-xbd-events` was trained with those false buildings in view.
+
+---
+
+## `building-detector-xbd-more` v1: the previous finder
+
+Replaced by the one above. Its labels merged buildings that touch, so it draws one box around a row of houses. The figures below use those merged labels.
 
 | | |
 |---|---|
@@ -39,6 +69,9 @@ the first xBD finder `building-detector-xbd` v2 (trained on 214 tiles), pair by 
 |---|---|---|---|
 | labelled buildings found | 0.55 | 0.53 | +0.020 (-0.001 to +0.044) |
 | returned buildings that are real | 0.59 | 0.50 | +0.096 (+0.072 to +0.129) |
+
+**Fresh pairs** (with the xBD decoder): finds 0.62 of labelled buildings in familiar disasters and 0.61 in nine unseen ones, but only 0.14 at the Sunda tsunami, 0.23 in
+Mexico City and 0.29 in Nepal.
 
 **Known failures.** It finds fewer of the small buildings: recall at IoU 0.5 is 0.33 under 400 px of area, 0.5 for 400 to 800 px and
 0.6 above. Buildings that touch merge into one labelled region in xBD's raster masks, so the finder is scored against merged
@@ -81,19 +114,56 @@ against 0.685 untrained, and a decoder trained on Bonn adds +0.049 more.
 
 ---
 
-## `building-damage-xbd-context-e4` v1: the overall damage classifier
+## `building-damage-xbd-events` v1: the overall damage classifier
 
 | | |
 |---|---|
 | What | one shared ResNet-18 reads a building's before and after crops; a small head sees both feature vectors and their difference; outputs xBD's four levels (no damage, minor, major, destroyed) |
 | Use | grading each building found in a before image from its before/after pair, in the app's overall view |
-| Not for | other imagery or disasters than xBD's, a different pixel size, or any decision about people |
+| Not for | finding **minor** damage (it mostly calls it none), imagery unlike xBD's, a different pixel size, or any decision about people |
+| Crop | 96 px from a window 2.5x the building (at least 40 px), so the **surroundings are visible** (saved with the weights) |
+| Trained on | buildings from 1,471 + 644 xBD pairs of 19 disasters, cut from the finder's own boxes, at most 5,000 of each level; the finder's false alarms as a fifth class that is dropped when predicting; 4 epochs, lr 3e-4; about 20 minutes (`configs/damage-xbd-events.yaml`) |
+| Saved with it | `undamaged_bias` 2.0: added to the log-odds of "no damage", because training over-represents damage |
+
+**Fresh pairs, in the whole chain**, against `building-damage-xbd-context-e4` with the same finder (one look; with four, the grade is right for 0.64 and 0.63). Unseen disasters are graded by two sister models trained without them, because this one has seen all of xBD's:
+
+| | familiar disasters | unseen disasters |
+|---|---|---|
+| grade right, of all labelled buildings | 0.56 → **0.63** | 0.50 → **0.60** |
+| flagged major or destroyed that are | 0.47 → **0.58** | 0.43 → **0.65** |
+| major or destroyed: found and flagged | 0.67 → 0.62 | 0.54 → 0.52 |
+| minor: found and graded right | 0.50 → **0.21** | 0.37 → **0.16** |
+
+**Known failures.**
+- **Outside xBD** (Hurricane Ida, 87 pairs): 0.21 of damaged buildings were graded as damaged and 0.03 of major or destroyed ones as such; the grades were worth nothing over always answering "no damage". Roofs under blue tarps are mostly called undamaged
+  ([evaluation.md](evaluation.md), section 11).
+- Minor damage, above. The app marks buildings it graded "no damage" without being sure as *worth checking*: with those, 0.63 of minor damage in familiar disasters and 0.51 in unseen ones is drawn to someone's
+  attention (0.40 and 0.25 without), but only 1 marked building in 5 is damaged. The earlier classifier is still registered: `make app-damage DAMAGE=building-damage-xbd-context-e4`.
+- About 4 in 10 severe flags are still wrong in familiar disasters, and about half of severe buildings in a new one are missed or graded lower.
+- It sees the same crops as its predecessor, whose flood grades came from the **water around** a building. That was not measured again for this model; assume it holds.
+- Its probabilities include the bias, so they lean to "no damage" by design.
+
+---
+
+## `building-damage-xbd-context-e4` v1: the previous overall classifier
+
+No longer the app's default. Kept because it finds more minor damage, and as the baseline in the evaluation.
+
+| | |
+|---|---|
+| What | one shared ResNet-18 reads a building's before and after crops; a small head sees both feature vectors and their difference; outputs xBD's four levels (no damage, minor, major, destroyed) |
+| Use | grading each building found in a before image from its before/after pair, in the app's overall view |
+| Not for | imagery unlike xBD's, telling minor from major damage in a new disaster, a different pixel size, or any decision about people |
 | Crop | 96 px from a window 2.5x the building (at least 40 px), so the **surroundings are visible** (saved with the weights) |
 | Trained on | 1,471 train pairs and 128 validation pairs from 9 of xBD's 17 train shards; at most 6,000 buildings of each level; 4 epochs, lr 3e-4; about 18 minutes (`configs/damage-xbd-context-e4.yaml`) |
 
 **Held-out** (40 pairs, 1,428 buildings, true footprints): accuracy 0.80, macro-F1 0.76; recall no damage 0.78, minor 0.62, major 0.81, destroyed 0.93;
 destroyed against no damage AUROC 0.98; major or destroyed against the rest 0.95. Validation macro-F1 is lower (0.64) because few middle-level buildings
 are in validation, so do not compare the two.
+
+**Fresh pairs, true footprints** (`experiments/score_unseen.py`): macro-F1 0.65 (0.59 to 0.69) on 12,326 buildings in familiar disasters, **0.53** (0.49 to 0.56) on 9,296 in nine
+disasters it never trained on, where recall is 0.75 no damage, 0.47 minor, 0.38 major, 0.81 destroyed. Accuracy is 0.76 and 0.73; always answering "no damage"
+would get 0.79 and 0.82. The 40-pair figures above are the flattering ones.
 
 **By kind of disaster** (validation and test pairs together, 5,897 buildings): tsunami and fire grades are right about 9 times in 10; flood and rain
 0.74 (macro-F1 0.49); **wind 0.49**, with recall of "major" at Hurricane Michael only 0.23.
@@ -102,7 +172,8 @@ are in validation, so do not compare the two.
 - **In floods it reads the water, not the building.** Fed only the building (surroundings greyed out) its damaged-versus-none AUROC in flood scenes drops to 0.57;
   fed only the surroundings it keeps 0.93. xBD's own scale counts a structure surrounded by water as damaged, so the labels reward this, but it is not roof or wall damage.
 - Wind damage to roofs and walls is graded poorly (the structural classifier below is a modest improvement).
-- In the whole chain, a building the finder misses counts as wrongly graded: only 0.46 of labelled buildings end up with the right grade.
+- In the whole chain, a building the finder misses counts as wrongly graded: 0.56 of labelled buildings end up with the right grade in familiar disasters, 0.50 in unseen ones.
+- It was trained on footprint regions, where touching buildings are one, and now grades them one by one.
 - A ResNet-50 backbone scored no better (accuracy 0.795 against 0.796) and took 49 minutes instead of 18.
 
 ---
@@ -123,9 +194,11 @@ are in validation, so do not compare the two.
 |---|---|---|---|---|
 | validation | 1,174 (19) | 0.48 → 0.57 | +0.095 (+0.041 to +0.139) | 0.81 → 0.85 |
 | test | 158 (9) | 0.61 → 0.66 | +0.051 (-0.102 to +0.155) | 0.87 → 0.89 |
+| fresh, familiar hurricanes | 2,135 (51) | | +0.052 (+0.010 to +0.089) | |
+| **fresh, three unseen tornadoes** | 4,569 (61) | | **+0.151** (+0.103 to +0.203) | |
 
-**Known failures.** About 6 in 10 wind buildings are graded right; "minor" is the hard level (recall 0.50 to 0.59). The test gain is inside the noise (nine
-pairs), and validation chose the best epoch, so the validation gain is slightly flattering. Wind comes from two hurricanes (Michael and Matthew). Untuned: one
+**Known failures.** About 6 in 10 wind buildings are graded right on the older pairs; "minor" is the hard level (recall 0.50 to 0.59). The nine-pair test gain is inside the
+noise; the fresh pairs settle it. Validation chose the best epoch, so the validation gain is slightly flattering. Its wind training data comes from two hurricanes (Michael and Matthew). Untuned: one
 configuration, one run.
 
 ---
@@ -138,4 +211,6 @@ configuration, one run.
 | `building-detector-xbd` v2 | first xBD finder (214 tiles) | superseded by `-more`; the baseline in the evaluation |
 | `sam-buildings` v4 | decoder trained on HOT imagery (the default config) | Dice 0.862 on 300 held-out tiles from unseen projects against 0.799 untrained |
 | `building-damage-xbd-r50-context-e4` | ResNet-50 variant | no gain; kept for the comparison |
+| `building-detector-xbd-events-a` | the finder on twice the tiles and 15 disasters | no better; kept for the record, never served |
+| `building-damage-xbd-events-a`, `-b` | the events classifier without 4 and 5 of the disasters | for measuring only, never served |
 | `building-damage-xbd-context-e4` v2 | a retrain on simulated-review data | **not production**: failed its gate |

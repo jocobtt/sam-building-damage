@@ -57,7 +57,7 @@ def detect_all(args: argparse.Namespace, rows: Any) -> Dict[str, Tuple[list, lis
     if not todo:
         return cache
     detector_weights, meta, version = registered(args.detector, "detector_weights")
-    threshold = args.threshold or float(meta.get("confidence_threshold") or 0.6)
+    threshold = args.threshold or segment.confidence(meta, 0.6)
     decoder_weights, sam_name = None, args.sam
     if args.decoder:
         decoder_weights, decoder_meta, _ = registered(args.decoder, "decoder_weights")

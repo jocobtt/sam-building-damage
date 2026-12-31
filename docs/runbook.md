@@ -17,7 +17,7 @@ went to `queue`, `decode_image`, `detect`, `encode` or `decode`.
 | latency | 95 % of analyses answered within 30 s of arriving | upload, sample, pair and compare requests, queueing included | 5 % |
 
 Both are starting points; nothing has been measured from real use. A 30 s threshold is what the CPU pod can do for one user (18.6 s p50
-for a 1024 px image, 38.7 s with two users at once); on an accelerator 10 s would be a fair target.
+for a 1024 px image, 38.7 s with two users at once); those are from before the finder's windows overlapped, so measure again before relying on them.
 
 **Pages** are the 1h/5m (burn 14.4) and 6h/30m (burn 6) alerts; **tickets** are 1d/2h (burn 3) and 3d/6h (burn 1).
 
@@ -89,7 +89,7 @@ evaluated and the alert fires as before.
 ### SamQueueWaitHigh
 
 The slowest 5 % of requests waited over 30 s for their turn. The app handles one image at a time (one model, one accelerator): wait is
-roughly the number of users ahead times the analysis time. In the load test, p50 went from 2.9 s with one client to 22.7 s with eight.
+roughly the number of users ahead times the analysis time. In the load test, p50 went from 7.5 s with one client to 30.1 s with four.
 
 Fixes, cheapest first: nothing (a burst), fewer encoded windows (it is already lazy), the fp16 encoder (`--encoder-precision fp16`,
 1.2x on MPS), another replica (note the volume is `ReadWriteOnce` and the strategy `Recreate`; a second replica needs both changed),

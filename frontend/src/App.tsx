@@ -102,7 +102,7 @@ export default function App() {
       <Header />
       <main>
         <Stage
-          photo={isSingle ? single.image?.preview ?? null : shown?.preview ?? null}
+          photo={isSingle ? single.image?.preview ?? null : compare.afterPreview ?? shown?.preview ?? null}
           before={!isSingle && compare.ready ? compare.sides.before!.preview : null}
           wipe={wipe}
           size={shown ? { width: shown.width, height: shown.height } : null}
@@ -165,7 +165,7 @@ export default function App() {
 
           {!isSingle && result && damageCounts && (
             <>
-              <DamagePanel counts={damageCounts} view={compare.view} change={result.change} />
+              <DamagePanel counts={damageCounts} view={compare.view} change={result.change} worthChecking={result.worth_checking ?? 0} alignment={result.alignment ?? null} />
               <GradePanel
                 level={compare.gradeLevel}
                 onLevel={compare.chooseGrade}

@@ -1,0 +1,18 @@
+# The served damage classifier's recipe (configs/damage-xbd-events.yaml) with two more hurricanes in training, for stripped and tarped roofs:
+#   uv run python experiments/fetch_new_disasters.py --train
+#   uv run python -m experiments.prepare_ebd_buildings
+#   uv run python run.py damage --stack sam-local --config configs/damage-xbd-ebd.yaml
+# Its own model name, so it never replaces the served classifier by itself. Results: docs/evaluation.md, section 13.
+model:
+  name: building-damage-xbd-ebd
+parameters:
+  dataset_name: .local/datasets/xbd-ebd-buildings
+  val_split: validation
+  precut: true
+  max_per_class: 5000
+  epochs: 4
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 2.5
+  varied: true
+  undamaged_bias: 2.0

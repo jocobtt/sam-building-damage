@@ -7,7 +7,8 @@ buildings in the before image, the registered classifier grades each one from it
 crops, and the result is scored against xBD's labels (sam_plat/evaluation.py): how many labelled
 buildings were found, how well they were outlined, how often the grade was right, and how often a
 major or destroyed building was both found and flagged. Missed buildings count as wrong. Every figure
-comes with a 95% range from resampling whole pairs. Detections are cached per model version, so
+comes with a 95% range from resampling whole pairs. `--truth outlines` scores against xBD's original outlines
+(fetch_xbd_outlines.py), where buildings that touch are separate; the default is the footprint raster, where they are one. Detections are cached per model version, so
 re-scoring (or scoring another classifier on the same detections) does not re-run SAM.
 """
 
@@ -22,6 +23,7 @@ from typing import Dict
 import numpy as np
 
 from sam_plat import damage, evaluation, modeling, segment
+from sam_plat.outlines import Outlines
 
 SHOWN = [
     ("found_recall", "labelled buildings found (IoU >= 0.5)"),
@@ -44,7 +46,7 @@ def detect(args: argparse.Namespace, rows, label: str) -> Dict[str, list]:
     if not todo:
         return cache
     detector_weights, meta, _ = registered(args.detector, "detector_weights")
-    threshold = args.threshold or float(meta.get("confidence_threshold") or 0.6)
+    threshold = args.threshold or segment.confidence(meta, 0.6)
     decoder_weights, decoder_meta, _ = registered(args.decoder, "decoder_weights")
     finder = segment.Segmenter.from_weights(detector_weights, decoder_meta.get("base_model", args.sam), decoder_weights, args.device)
     print(f"finding buildings in {len(todo)} before images at confidence {threshold}", flush=True)
@@ -70,6 +72,7 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, help="detector confidence (default: the one recorded with the model)")
     parser.add_argument("--data", default=".local/datasets/xbd-pairs")
     parser.add_argument("--split", default="test")
+    parser.add_argument("--truth", choices=("regions", "outlines"), default="regions", help="footprint regions, or each building's own outline")
     parser.add_argument("--cache", default=".local/xbd/chain-{label}.pkl")
     parser.add_argument("--out", help="write the figures here as JSON")
     parser.add_argument("--device", default="auto")
@@ -78,16 +81,21 @@ def main() -> None:
     from zenml.client import Client
 
     versions = {n: Client().get_model_version(n, "production").number for n in (args.detector, args.decoder, args.classifier)}
-    label = f"{args.detector}-v{versions[args.detector]}-{args.decoder}-v{versions[args.decoder]}"
+    label = f"{args.detector}-v{versions[args.detector]}-{args.decoder}-v{versions[args.decoder]}-{segment.WINDOWING}"
+    label += f"-at{args.threshold}" if args.threshold else ""
     rows = load_dataset(args.data, split=args.split)
     cache = detect(args, rows, label)
 
     weights, _, _ = registered(args.classifier, "classifier_weights")
     model = damage.load_classifier(weights).to(modeling.pick_device(args.device))
     results, disasters = [], []
+    outlines = Outlines(rows["image_name"]) if args.truth == "outlines" else None
     for i in range(len(rows)):
         row = rows[i]
-        truth = damage.labelled_buildings(np.asarray(row["t1_mask"]), np.asarray(row["t2_mask"]))
+        if outlines:
+            truth = outlines.graded(row["image_name"], row["t1_image"].size)
+        else:
+            truth = damage.labelled_buildings(np.asarray(row["t1_mask"]), np.asarray(row["t2_mask"]))
         found = cache[row["image_name"]]
         grades = (
             damage.predict_proba(model, np.stack([damage.crop_pair(row["t1_image"], row["t2_image"], f.box, model.crop, footprint=f) for f in found])).argmax(1)

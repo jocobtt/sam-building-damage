@@ -30,15 +30,20 @@ def damage_pipeline(
     device: str = "auto",
     focus: str = "all",
     kinds: Optional[List[str]] = None,
+    precut: bool = False,
+    exclude: Optional[List[str]] = None,
+    varied: bool = False,
+    undamaged_bias: float = 0.0,
 ) -> None:
     train, val = sample_buildings(
         dataset_name=dataset_name, val_split=val_split, max_per_class=max_per_class,
         max_val_per_class=max_val_per_class, crop_size=crop_size, context=context, seed=seed,
-        focus=focus, kinds=kinds,
+        focus=focus, kinds=kinds, precut=precut, exclude=exclude,
     )  # fmt: skip
     weights = train_classifier(
         train_buildings=train, val_buildings=val, model_name=model_name, epochs=epochs,
         batch_size=batch_size, learning_rate=learning_rate, jitter=jitter, crop_size=crop_size, context=context, seed=seed, device=device, focus=focus,
+        varied=varied, undamaged_bias=undamaged_bias,
     )  # fmt: skip
     metrics = evaluate_classifier(val_buildings=val, classifier_weights=weights, model_name=model_name, device=device)
     promote_classifier_if_better(metrics=metrics, classifier_weights=weights, model_name=model_name, min_macro_f1=min_macro_f1)

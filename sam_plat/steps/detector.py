@@ -59,6 +59,7 @@ def train_detector(
     eval_every: int,
     seed: int,
     device: str,
+    parts: int = 1,
 ) -> Annotated[bytes, "detector_weights"]:
     import mlflow
 
@@ -80,9 +81,9 @@ def train_detector(
         print(line)
 
     best_state, best = detection.train_detector(
-        model, detection.tiles_from_bytes(train_tiles), detection.tiles_from_bytes(val_tiles),
+        model, detection.StoredTiles(train_tiles), detection.tiles_from_bytes(val_tiles),
         epochs=epochs, batch_size=batch_size, learning_rate=learning_rate, seed=seed,
-        eval_every=eval_every, on_epoch=on_epoch,
+        eval_every=eval_every, parts=parts, on_epoch=on_epoch,
     )  # fmt: skip
     log_metadata(metadata={"best_val_f1": best["f1"]})
     return detection.weights_to_bytes(model, best_state)

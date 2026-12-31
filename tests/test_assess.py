@@ -152,3 +152,25 @@ def test_without_a_structural_classifier_nothing_about_roofs_is_reported(monkeyp
     with pytest.raises(ValueError, match="structural"):
         result.structural_levels
     assert result.overlay("overall", minimum=1).shape == result.overlay().shape
+
+
+def test_an_unsure_no_damage_is_marked_until_a_person_settles_it_and_no_grade_changes(monkeypatch):
+    before = [square(0, 0), square(40, 0), square(80, 0)]
+    proba = np.array([[0.7, 0.2, 0.1, 0.0], [0.9, 0.1, 0.0, 0.0], [0.3, 0.6, 0.1, 0.0]])  # unsure, sure, and graded minor
+    monkeypatch.setattr("sam_plat.damage.predict_proba", lambda model, crops: proba)
+    monkeypatch.setattr("sam_plat.damage.crop_pair", lambda b, a, box, crop, **kw: np.zeros((2, 16, 16, 3), dtype=np.uint8))
+    first, second = analysis(), analysis()
+    result = assess.assess(first, second, 0.5, FakeClassifier(), lambda a, t: before if a is first else [])
+
+    assert result.worth_checking.tolist() == [True, False, False] and result.levels.tolist() == [0, 0, 1]
+    assert result.counts()["worth_checking"] == 1 and result.counts()["levels"]["no damage"] == 2
+    assert [b["worth_checking"] for b in result.buildings()] == [True, False, False]
+    assert [f["properties"]["worth_checking"] for f in result.geojson()["features"]] == [True, False, False]
+    everything, filtered = result.overlay(), result.overlay(minimum=1)
+    assert tuple(everything[5, 5, :3]) == assess.CHECK_COLOR and tuple(everything[5, 45, :3]) == assess.LEVEL_COLORS[0]
+    assert filtered[5, 5, 3] == 255 and filtered[5, 45, 3] == 0  # someone looking for damage still sees it
+    assert result.overlay(minimum=2)[5, 5, 3] == 0
+
+    result.corrections.set((0, 0, 20, 20), 0)  # "I looked: no damage"
+    assert not result.worth_checking.any() and result.counts()["worth_checking"] == 0
+    assert tuple(result.overlay()[5, 5, :3]) == assess.LEVEL_COLORS[0]

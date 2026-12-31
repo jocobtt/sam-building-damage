@@ -1,0 +1,17 @@
+# configs/detector-xbd-outlines.yaml on twice the tiles and 15 disasters, not 10, leaving out the four below so that they are new to it.
+# Result: no better, there or anywhere (experiments/compare_finders.py), so no version with all 19 was trained. Kept for the record, never served.
+#   uv run python experiments/prepare_xbd_detector.py --outlines --more .local/xbd/more --train 4000 --per-pair 3 --exclude tuscaloosa-tornado,nepal-flooding,woolsey-fire,lower-puna-volcano --out .local/datasets/xbd-detector-events-a
+model:
+  name: building-detector-xbd-events-a
+parameters:
+  dataset_name: .local/datasets/xbd-detector-events-a
+  image_column: image
+  label_column: mask
+  class_id: 255
+  val_split: validation
+  n_train: 3200
+  n_val: 300
+  min_region_fraction: 0.0005  # xBD buildings are small: 131 px of a 512 px tile
+  epochs: 6
+  learning_rate: 1.0e-4
+  parts: 2  # each batch of 8 in two halves: with this many tiles a whole one does not fit beside other apps on an 18 GB Mac

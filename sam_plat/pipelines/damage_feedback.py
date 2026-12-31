@@ -49,12 +49,17 @@ def damage_feedback_pipeline(
     min_feedback_buildings: int = 200,
     min_feedback_errors: int = 10,
     device: str = "auto",
+    precut: bool = False,
+    varied: bool = False,
+    undamaged_bias: float = 0.0,
+    test_dataset_name: Optional[str] = None,
 ) -> None:
+    """`test_dataset_name` holds `test_split` when that is not in `dataset_name` (a folder of ready-cut buildings has no test split)."""
     train, val = sample_buildings(
         dataset_name=dataset_name, val_split=val_split, max_per_class=max_per_class,
-        max_val_per_class=max_val_per_class, crop_size=crop_size, context=context, seed=seed,
+        max_val_per_class=max_val_per_class, crop_size=crop_size, context=context, seed=seed, precut=precut,
     )  # fmt: skip
-    benchmark_buildings = sample_benchmark_buildings(dataset_name=dataset_name, split=test_split, crop_size=crop_size, context=context, seed=seed)
+    benchmark_buildings = sample_benchmark_buildings(dataset_name=test_dataset_name or dataset_name, split=test_split, crop_size=crop_size, context=context, seed=seed)
     fingerprint = fingerprint_feedback(feedback_dir=feedback_dir)
     feedback_train, feedback_val = load_feedback_buildings(
         feedback_dir=feedback_dir, fingerprint=fingerprint, crop_size=crop_size, context=context, seed=seed
@@ -63,6 +68,7 @@ def damage_feedback_pipeline(
     weights = train_classifier(
         train_buildings=combined, val_buildings=val, model_name=model_name, epochs=epochs,
         batch_size=batch_size, learning_rate=learning_rate, jitter=jitter, crop_size=crop_size, context=context, seed=seed, device=device,
+        varied=varied, undamaged_bias=undamaged_bias,
     )  # fmt: skip
     benchmark = evaluate_classifier(val_buildings=benchmark_buildings, classifier_weights=weights, model_name=model_name, device=device)
     reviewed = evaluate_classifier(

@@ -22,7 +22,10 @@ import torch
 from sam_plat.segment import Instance
 
 LEVELS = ("no damage", "minor", "major", "destroyed")
+NOT_A_BUILDING = len(LEVELS)  # an extra label a training set may carry: something the finder boxed that is no building
+WORTH_CHECKING = 0.25  # a building graded "no damage" with at least this chance of some damage is marked for a person to look at (docs/evaluation.md)
 BASE = "microsoft/resnet-18"  # Apache-2.0, ImageNet-pretrained
+UNCLASSIFIED = 255  # xBD's label for a building nobody could grade (cloud, a bad image)
 MIN_AREA = 150  # pixels; smaller regions of a label mask are slivers, not buildings
 MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 GREY = 124  # what is hidden is painted this (mid-grey, close to the ImageNet mean)
@@ -40,6 +43,16 @@ KIND = {
     "socal-fire": "fire",
     "mexico-earthquake": "earthquake",
     "guatemala-volcano": "volcano",
+    # xBD's "tier 3" disasters. No model here trained on them: experiments/score_unseen.py uses them as unseen events.
+    "nepal-flooding": "flood and rain",
+    "sunda-tsunami": "tsunami",
+    "joplin-tornado": "wind",
+    "moore-tornado": "wind",
+    "tuscaloosa-tornado": "wind",
+    "pinery-bushfire": "fire",
+    "portugal-wildfire": "fire",
+    "woolsey-fire": "fire",
+    "lower-puna-volcano": "volcano",
 }
 
 
@@ -75,7 +88,10 @@ class Crop:
 
 
 def labelled_buildings(footprint: np.ndarray, damage: np.ndarray, min_area: int = MIN_AREA) -> List[Tuple[Instance, int]]:
-    """Each connected region of an xBD footprint mask with its damage level 0-3 (the commonest label inside it)."""
+    """Each connected region of an xBD footprint mask with its damage level 0-3 (the commonest label inside it).
+
+    Buildings the annotators could not grade (`UNCLASSIFIED`, only in xBD's tier 3) have no right answer and are left out.
+    """
     from scipy import ndimage
 
     regions, _ = ndimage.label(footprint > 0)
@@ -86,8 +102,9 @@ def labelled_buildings(footprint: np.ndarray, damage: np.ndarray, min_area: int 
             continue
         labels = damage[where][mask]
         labels = labels[labels > 0]  # xBD: 1 no damage, 2 minor, 3 major, 4 destroyed
-        if len(labels):
-            found.append((Instance(where[1].start, where[0].start, mask, 1.0), int(np.bincount(labels).argmax()) - 1))
+        level = int(np.bincount(labels).argmax()) if len(labels) else UNCLASSIFIED
+        if level != UNCLASSIFIED:
+            found.append((Instance(where[1].start, where[0].start, mask, 1.0), level - 1))
     return found
 
 
@@ -168,6 +185,29 @@ def sample_buildings(
     return np.stack(crops), np.array(levels)
 
 
+def precut_buildings(
+    folder: Any, split: str, max_per_class: Optional[int], seed: int, crop: Crop, exclude: Sequence[str] = ()
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Crops and levels from a folder `experiments/prepare_xbd_buildings.py` wrote, without the disasters in `exclude`.
+
+    At most `max_per_class` of each level, and no disaster gives more than a quarter of that, so a level is learned
+    from many events and not mostly from the one that has the most of it.
+    """
+    labels = np.load(f"{folder}/{split}.npz")
+    if (int(labels["size"]), float(labels["context"])) != (crop.size, crop.context) or crop.focus != "all":
+        raise ValueError(f"{folder} holds crops of {labels['size']} px at context {labels['context']}, not {crop}: prepare it again or change the config")
+    levels, disasters = labels["levels"], labels["disasters"]
+    rng = np.random.default_rng(seed)
+    chosen = []
+    for level in np.unique(levels):
+        pools = [rng.permutation(np.flatnonzero((levels == level) & (disasters == d))) for d in np.unique(disasters) if d not in exclude]
+        if max_per_class is not None:
+            pools = [p[: max(1, max_per_class // 4)] for p in pools]
+        chosen.append(rng.permutation(np.concatenate(pools))[:max_per_class])
+    index = np.sort(np.concatenate(chosen))
+    return np.array(np.load(f"{folder}/{split}.npy", mmap_mode="r")[index]), levels[index].astype(int)
+
+
 def data_to_bytes(crops: np.ndarray, levels: np.ndarray) -> bytes:
     buffer = io.BytesIO()
     torch.save({"crops": torch.from_numpy(crops), "levels": torch.from_numpy(levels)}, buffer)
@@ -183,8 +223,10 @@ def data_from_bytes(data: bytes) -> Tuple[np.ndarray, np.ndarray]:
 
 
 class DamageNet(torch.nn.Module):
-    def __init__(self, backbone: Any, classes: int = len(LEVELS), dropout: float = 0.3, crop: Crop = Crop()):
+    def __init__(self, backbone: Any, classes: int = len(LEVELS), dropout: float = 0.3, crop: Crop = Crop(), undamaged_bias: float = 0.0):
+        """`classes` may be one more than LEVELS (NOT_A_BUILDING). `undamaged_bias` is added to the log-odds of "no damage" when predicting."""
         super().__init__()
+        self.classes, self.undamaged_bias = classes, undamaged_bias
         self.backbone = backbone
         self.crop = crop
         width = backbone.config.hidden_sizes[-1]
@@ -225,17 +267,37 @@ def jitter_colors(crops: torch.Tensor, amount: float, rng: np.random.Generator) 
     return ((crops - mean) * contrast + mean * brightness).clamp(0, 1)
 
 
-def load_base(model_name: str = BASE, crop: Crop = Crop()) -> DamageNet:
+def vary(crops: torch.Tensor, rng: np.random.Generator) -> torch.Tensor:
+    """Give each date its own light, colour cast, contrast and haze, shift one against the other by a few pixels, and grey some.
+
+    Two satellite passes differ in all of these without any damage, and each disaster in its own way; a classifier that
+    has seen them vary leans less on how one event happened to look.
+    """
+    n = len(crops)
+
+    def uniform(low: float, high: float, *shape: int) -> torch.Tensor:
+        return torch.from_numpy(rng.uniform(low, high, (n, *shape))).float()
+
+    x = crops * uniform(0.7, 1.3, 2, 1, 1, 1) * uniform(0.88, 1.12, 2, 3, 1, 1)
+    mean = x.mean(dim=(3, 4), keepdim=True)
+    x = (x - mean) * uniform(0.65, 1.35, 2, 1, 1, 1) + mean + uniform(-0.08, 0.08, 2, 1, 1, 1)
+    dy, dx = (int(v) for v in rng.integers(-3, 4, 2))
+    x = torch.stack([x[:, 0], torch.roll(x[:, 1], (dy, dx), (2, 3))], dim=1)
+    grey = torch.from_numpy(rng.random((n, 1, 1, 1, 1)) < 0.15)
+    return torch.where(grey, x.mean(dim=2, keepdim=True).expand_as(x), x).clamp(0, 1)
+
+
+def load_base(model_name: str = BASE, crop: Crop = Crop(), classes: int = len(LEVELS), undamaged_bias: float = 0.0) -> DamageNet:
     from transformers import ResNetModel
 
-    return DamageNet(ResNetModel.from_pretrained(model_name), crop=crop)
+    return DamageNet(ResNetModel.from_pretrained(model_name), classes=classes, crop=crop, undamaged_bias=undamaged_bias)
 
 
 def weights_to_bytes(model: DamageNet, state: Optional[Dict[str, torch.Tensor]] = None) -> bytes:
     """Backbone config, crop settings and weights together, so loading needs nothing from the Hub."""
     buffer = io.BytesIO()
     state = model.state_dict() if state is None else state
-    torch.save({"config": model.backbone.config.to_json_string(), "crop": dataclasses.asdict(model.crop), "state": {k: v.cpu() for k, v in state.items()}}, buffer)
+    torch.save({"config": model.backbone.config.to_json_string(), "crop": dataclasses.asdict(model.crop), "classes": model.classes, "undamaged_bias": model.undamaged_bias, "state": {k: v.cpu() for k, v in state.items()}}, buffer)
     return buffer.getvalue()
 
 
@@ -243,18 +305,26 @@ def load_classifier(weights: bytes) -> DamageNet:
     from transformers import ResNetConfig, ResNetModel
 
     stored = torch.load(io.BytesIO(weights), weights_only=True)
-    model = DamageNet(ResNetModel(ResNetConfig.from_dict(json.loads(stored["config"]))), crop=Crop(**stored.get("crop", {})))
+    model = DamageNet(ResNetModel(ResNetConfig.from_dict(json.loads(stored["config"]))), crop=Crop(**stored.get("crop", {})),
+                      classes=stored.get("classes", len(LEVELS)), undamaged_bias=stored.get("undamaged_bias", 0.0))  # fmt: skip
     model.load_state_dict(stored["state"])
     return model.eval()
 
 
 @torch.no_grad()
 def predict_proba(model: DamageNet, crops: np.ndarray, batch: int = 128) -> np.ndarray:
-    """(N, 4) probabilities for crops (N, 2, S, S, 3)."""
+    """(N, 4) probabilities of the damage levels for crops (N, 2, S, S, 3), given that each is a building.
+
+    Training shows the rare levels more often than they occur, so the raw network overcalls damage; `undamaged_bias` puts that back.
+    """
     model.eval()
     device = next(model.parameters()).device
     out = [torch.softmax(model(to_tensor(crops[i : i + batch]).to(device)), dim=1).cpu().numpy() for i in range(0, len(crops), batch)]
-    return np.concatenate(out) if out else np.zeros((0, len(LEVELS)))
+    if not out:
+        return np.zeros((0, len(LEVELS)))
+    proba = np.concatenate(out).astype(np.float64)[:, : len(LEVELS)]
+    proba[:, 0] *= np.exp(model.undamaged_bias)
+    return proba / np.maximum(proba.sum(1, keepdims=True), 1e-12)
 
 
 def confusion(proba: np.ndarray, levels: np.ndarray) -> np.ndarray:
@@ -265,7 +335,8 @@ def confusion(proba: np.ndarray, levels: np.ndarray) -> np.ndarray:
 
 
 def scores(proba: np.ndarray, levels: np.ndarray) -> Dict[str, float]:
-    """Accuracy, macro-F1 (every level counts equally, however rare) and each level's recall."""
+    """Accuracy, macro-F1 (every level counts equally, however rare) and each level's recall. Crops of no building are left out."""
+    proba, levels = proba[levels < len(LEVELS)], levels[levels < len(LEVELS)]
     matrix = confusion(proba, levels)
     hits, truth, guessed = np.diag(matrix), matrix.sum(1), matrix.sum(0)
     recall = hits / np.maximum(truth, 1)
@@ -287,9 +358,10 @@ def train_classifier(
     learning_rate: float,
     seed: int,
     jitter: float = 0.0,
+    varied: bool = False,
     on_epoch: Optional[Callable[[int, float, Dict[str, float]], None]] = None,
 ) -> Tuple[Dict[str, torch.Tensor], Dict[str, float]]:
-    """Fine-tune with random flips and quarter turns (applied to both crops alike), and colour jitter if `jitter` > 0; keep the best validation epoch by macro-F1.
+    """Fine-tune with random flips and quarter turns (applied to both crops alike), colour jitter if `jitter` > 0 and `vary` if `varied`; keep the best validation epoch by macro-F1.
 
     Loss is weighted by the inverse square root of each level's frequency, a middle road between
     ignoring the rare levels and treating them as equally common. The best epoch is chosen on `val`,
@@ -301,7 +373,7 @@ def train_classifier(
     device = next(model.parameters()).device
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    frequency = np.bincount(levels, minlength=len(LEVELS)).astype(float)
+    frequency = np.bincount(levels, minlength=model.classes).astype(float)
     weight = torch.tensor(1 / np.sqrt(np.maximum(frequency, 1)), dtype=torch.float32)
     weight = (weight / weight.mean()).to(device)
     backbone = list(model.backbone.parameters())
@@ -323,7 +395,8 @@ def train_classifier(
             if rng.integers(2):
                 x = x[:, :, :, ::-1]
             x = np.rot90(x, int(rng.integers(4)), axes=(2, 3))
-            logits = model(jitter_colors(to_tensor(x), jitter, rng).to(device))
+            pixels = jitter_colors(to_tensor(x), jitter, rng)
+            logits = model((vary(pixels, rng) if varied else pixels).to(device))
             loss = torch.nn.functional.cross_entropy(logits, torch.from_numpy(levels[batch]).to(device), weight=weight)
             optimizer.zero_grad()
             loss.backward()

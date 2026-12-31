@@ -72,5 +72,7 @@ export const api = {
     const query = [view === "structural" ? "view=structural" : "", onlyDamaged ? "minimum=1" : "", version ? `v=${version}` : ""].filter(Boolean).join("&");
     return `/api/compare/${id}/overlay.png${query ? "?" + query : ""}`;
   },
+  /** The after image as it was graded: moved to line up with the before image. */
+  alignedAfterUrl: (id: string) => `/api/compare/${id}/after.png`,
   compareGeojsonUrl: (id: string) => `/api/compare/${id}/buildings.geojson`,
 };

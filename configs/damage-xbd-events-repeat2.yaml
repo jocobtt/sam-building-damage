@@ -1,0 +1,17 @@
+# configs/damage-xbd-events.yaml trained again with another seed, to tell what a change does from the luck of one training (docs/evaluation.md, sections 13 and 14).
+# Only the name and the seed differ. For comparison, never served:
+#   uv run python run.py damage --stack sam-local --config configs/damage-xbd-events-repeat2.yaml
+model:
+  name: building-damage-xbd-events-repeat2
+parameters:
+  dataset_name: .local/datasets/xbd-buildings
+  val_split: validation
+  precut: true
+  max_per_class: 5000
+  epochs: 4
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 2.5
+  varied: true
+  undamaged_bias: 2.0
+  seed: 2

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { api } from "../api";
-import { COLORS, LEVELS, TOOL_HELP, VIEW_HELP } from "../constants";
-import type { Change, Counts, DamageView, Info, Mode, Note, Shown, Side, Tool } from "../types";
+import { CHECK_COLOR, COLORS, LEVELS, TOOL_HELP, VIEW_HELP } from "../constants";
+import type { Alignment, Change, Counts, DamageView, Info, Mode, Note, Shown, Side, Tool } from "../types";
 
 export function Panel({ title, children, id }: { title?: string; children: ReactNode; id?: string }) {
   return (
@@ -85,7 +85,7 @@ export function SourcePanel(p: SourceProps) {
               <button className="btn" type="button" onClick={() => p.onChoose(side)}>Choose…</button>
             </div>
           ))}
-          <p className="muted tight">Both images must be the same size and line up.</p>
+          <p className="muted tight">Both images must be the same size. A shift of up to about 40 px is corrected.</p>
           {!!p.info.pairs && <Thumbnails count={p.info.pairs} label="Sample pair" urlFor={(i) => api.pairUrl(i, "after")} picked={p.pair} onPick={p.onPair} />}
         </div>
       )}
@@ -152,8 +152,29 @@ function countFor(counts: Counts, name: string, index: number): number {
   return counts[name.toLowerCase()] ?? counts[Object.keys(counts)[index]] ?? 0;
 }
 
-export function DamagePanel({ counts, view, change }: { counts: Counts; view: DamageView; change: Change }) {
+/** What to tell someone about how the two images line up; nothing when they already did. */
+export function alignmentText(fit: Alignment | null): string {
+  if (!fit) return "";
+  if (!fit.trusted) {
+    return "Couldn't confirm that these two images line up. If they show different places, or are turned or scaled differently, don't trust these results.";
+  }
+  if (!fit.moved) return "";
+  const one = fit.off_edge === 1;
+  const edge = fit.off_edge ? ` ${fit.off_edge} building${one ? "" : "s"} at the edge fell outside it and ${one ? "was" : "were"} left out.` : "";
+  return `The after image was ${Math.round(Math.hypot(fit.dx, fit.dy))} px out of line, so it was moved to match.${edge}`;
+}
+
+interface DamageProps {
+  counts: Counts;
+  view: DamageView;
+  change: Change;
+  worthChecking: number;
+  alignment: Alignment | null;
+}
+
+export function DamagePanel({ counts, view, change, worthChecking, alignment }: DamageProps) {
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const lined = alignmentText(alignment);
   return (
     <Panel title={view === "structural" ? "Damage to roofs and walls" : "Damage"}>
       <div aria-live="polite">
@@ -172,11 +193,22 @@ export function DamagePanel({ counts, view, change }: { counts: Counts; view: Da
           );
         })}
       </div>
+      {view === "overall" && worthChecking > 0 && (
+        <div data-testid="worth-checking">
+          <div className="lvl">
+            <i style={{ background: CHECK_COLOR }} />
+            <span>Worth checking</span>
+            <b>{worthChecking.toLocaleString()}</b>
+          </div>
+          <p className="muted tight">Graded "No damage", but the model was not sure. About 1 in 5 turn out to be damaged; look at them if missing damage matters.</p>
+        </div>
+      )}
       <p className="muted tight top">
         {total
           ? `${total} buildings in the before image. Footprint: ${change.unchanged} unchanged, ${change.altered} altered, ${change.removed} gone. ${change.added} new in the after image (blue).`
           : "No buildings found in the before image at this confidence."}
       </p>
+      {lined && <p className="muted tight top" role="status">{lined}</p>}
     </Panel>
   );
 }
@@ -287,7 +319,7 @@ export function DisplayPanel(p: DisplayProps) {
           )}
           <label className="check">
             <input type="checkbox" checked={p.onlyDamaged} onChange={(e) => p.onOnlyDamaged(e.target.checked)} />
-            Only damaged buildings
+            Only damaged or worth checking
           </label>
         </div>
       )}

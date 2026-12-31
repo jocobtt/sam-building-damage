@@ -1,0 +1,15 @@
+# configs/damage-xbd-events.yaml without the disasters below, so that they are new to it. For measuring only (experiments/score_events.py): never served.
+model:
+  name: building-damage-xbd-events-a
+parameters:
+  dataset_name: .local/datasets/xbd-buildings
+  val_split: validation
+  precut: true
+  exclude: [tuscaloosa-tornado, nepal-flooding, woolsey-fire, lower-puna-volcano]
+  max_per_class: 5000
+  epochs: 4
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 2.5
+  varied: true
+  undamaged_bias: 2.0

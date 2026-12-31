@@ -1,0 +1,19 @@
+# configs/detector-xbd-outlines.yaml on 256 px windows, which the finder sees at 2.5x: for the small buildings it misses.
+# Result: no better than the 512 px finder (F1 0.728 against 0.746 on the validation pairs) and nearly three times slower. Kept for the record.
+# Twice the tiles for half the epochs, so the training cost is the same. Prepare the data, then train:
+#   uv run python experiments/fetch_xbd_outlines.py
+#   uv run python experiments/prepare_xbd_detector.py --outlines --side 256 --train 3000 --val 600 --out .local/datasets/xbd-detector-zoom
+#   uv run python run.py detector --stack sam-local --config configs/detector-xbd-zoom.yaml
+model:
+  name: building-detector-xbd-zoom
+parameters:
+  dataset_name: .local/datasets/xbd-detector-zoom
+  image_column: image
+  label_column: mask
+  class_id: 255
+  val_split: validation
+  n_train: 3000
+  n_val: 600
+  min_region_fraction: 0.0005  # xBD buildings are small: 131 px of a 512 px tile
+  epochs: 5
+  learning_rate: 1.0e-4
