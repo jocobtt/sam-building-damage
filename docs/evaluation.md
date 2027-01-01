@@ -411,7 +411,7 @@ labels, and holds the trained model fixed.
 
 *What I kept:* a range describes only the luck it resamples. Repeat the training before believing a gain, and before spending a test set on it.
 
-## 15. Satellite pretraining helps a little
+## 15. One aerial backbone helps a little, a bigger one not at all
 
 The grades travel badly, and the network behind them started from ordinary photos. Would one that started from aerial images do better on a new disaster? A cheap first pass: freeze three
 networks, train only a small head on each one's features of the before crop, the after crop and their difference, and score the disasters that head never saw. 12,176 buildings of the nine disasters left
@@ -425,9 +425,13 @@ is worth asking for if Satlas beats DINOv2 by 0.01 in three quarters.
 | ResNet-18 | ImageNet photos | 0.838 | | |
 | DINOv2 ViT-B | web photos | 0.833 | -0.004 (-0.023 to +0.011) | 4 of 8 |
 | **Satlas Swin-v2-B** | aerial images | **0.856** | **+0.018 (+0.001 to +0.034)** | 7 of 8 |
+| DINOv3 ViT-L | satellite images | 0.836 | -0.002 (-0.024 to +0.024) | 3 of 8 |
 
 - **Satlas is better, and not by enough.** It missed the 0.03, so it was not trained whole. The served recipe, ResNet-18 trained whole on far more crops, scores 0.876 on the same buildings.
-- **What it was pretrained on mattered; size did not.** DINOv2 is much bigger than ResNet-18 and gained nothing. Satlas beat it by 0.023 (+0.009 to +0.035), in 6 of 8, which passes the second rule.
+- **DINOv3's satellite version did not help.** Satlas beat DINOv2 by 0.023 (+0.009 to +0.035), in 6 of 8, which passed the second rule, so I asked for DINOv3 and set its rules before scoring it: the same 0.03
+  over ResNet-18 to be trained whole, and 0.01 over Satlas to be worth its size and licence. It failed both: level with ResNet-18, and 0.020 below Satlas (-0.038 to -0.001), better in 1 of 8.
+- **Neither size nor satellite images alone is enough.** The two largest networks gained nothing. Satlas was trained on labelled objects, buildings among them, and DINOv3 without labels; that may be the
+  difference, but this test cannot tell. Each network was also read one way only (its own pooled output), and DINOv3 might do better read otherwise or trained whole.
 - **Water is still the weak spot.** Every network scored 0.61 to 0.75 on the Nepal flood and the Sunda tsunami. No hurricane was among the disasters left out, so this says little about Ida.
 
 ## 16. Smaller lessons
@@ -468,7 +472,7 @@ uv run python experiments/fetch_new_disasters.py          # section 11; 1.7 GB
 uv run python -m experiments.score_new_disasters          # about 30 minutes the first time
 uv run python -m experiments.adapt_to_event --finetune    # section 14; about 25 minutes, needs section 13's crops (prepare_ebd_buildings.py)
 uv run python -m experiments.adapt_to_event --repeats     # about 6 minutes; first train configs/damage-xbd-events-repeat1.yaml and -repeat2.yaml
-uv run --with "torch==2.15.0" --with torchvision python -m experiments.compare_backbones   # section 15; needs Satlas and DINOv2 in the Hugging Face cache
+uv run --with "torch==2.15.0" --with torchvision python -m experiments.compare_backbones   # section 15; needs Satlas, DINOv2 and DINOv3 (access on request) in the Hugging Face cache
 ```
 
 Sections 3 to 7 were measured before the windows overlapped, and sections 3 to 9 with one look, so rerunning them now gives slightly better figures than those printed.

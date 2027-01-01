@@ -8,6 +8,7 @@ minutes and not hours. The backbones, all already downloaded (nothing here fetch
 - `resnet-18`: ImageNet photos, the served classifier's starting point. The one to beat.
 - `dinov2`: ViT-B on ordinary web photos (Apache-2.0). The control: bigger and newer, but no satellite images.
 - `satlas`: SatlasPretrain's Swin-v2-B on 0.5 to 2 m aerial images (weights ODC-BY by its README; the repository's tag says Apache-2.0).
+- `dinov3-sat`: DINOv3's ViT-L on 493 million satellite images (Meta's DINOv3 licence, access on request). Added after the other three were scored.
 
 Scored on the nine disasters that `building-damage-xbd-events-a` and `-b` left out, each by heads that never saw it, with three seeds of the head.
 Those two classifiers, trained whole, are scored on the same buildings for scale: a frozen backbone need not beat them here.
@@ -16,6 +17,8 @@ The rules, set before any head was trained. AUROC of damaged against intact is a
 at least 30 of both kinds count. A backbone is worth training whole if it beats frozen resnet-18 by at least 0.03, with the 95% range (resampling
 disasters) above zero, and in at least three quarters of the disasters. DINOv3's satellite version (access on request, and a licence that
 follows the weights) is worth asking for if satlas beats dinov2 by at least 0.01, in at least three quarters of the disasters.
+It did, so `dinov3-sat` joined, under rules set before it was scored: it is worth training whole by the same test against resnet-18, and worth its
+size (about 300 million weights against satlas's 87 million) and its licence only if it also beats satlas by at least 0.01, in at least three quarters.
 
 The crops are of training pairs, so the fresh pairs and Hurricane Ida stay unread.
 """
@@ -38,7 +41,7 @@ FOLDS = {  # as configs/damage-xbd-events-a.yaml and -b.yaml
     "a": ("tuscaloosa-tornado", "nepal-flooding", "woolsey-fire", "lower-puna-volcano"),
     "b": ("joplin-tornado", "moore-tornado", "sunda-tsunami", "pinery-bushfire", "portugal-wildfire"),
 }
-PLAIN, WEB, AERIAL = "resnet-18", "dinov2", "satlas"
+PLAIN, WEB, AERIAL, SPACE = "resnet-18", "dinov2", "satlas", "dinov3-sat"
 SEEDS = 3
 ENOUGH = 30  # buildings of each kind for a disaster to count
 
@@ -46,13 +49,13 @@ ENOUGH = 30  # buildings of each kind for a disaster to count
 # ---- backbones: 0-1 pixels (N, 3, S, S) -> features (N, D) ---------------------------------
 
 
-def hugging_face(name: str, side: int) -> Tuple[Callable[[Any], Any], int]:
+def hugging_face(name: str, side: int, mean: Sequence[float] = damage.MEAN, std: Sequence[float] = damage.STD, revision: str = "main") -> Tuple[Callable[[Any], Any], int]:
     import torch
     from transformers import AutoModel
 
-    model = AutoModel.from_pretrained(name, local_files_only=True).to(modeling.pick_device()).eval()
-    mean, std = (torch.tensor(v, device=model.device).view(1, 3, 1, 1) for v in (damage.MEAN, damage.STD))
-    return lambda x: model(pixel_values=(x - mean) / std).pooler_output.flatten(1), side
+    model = AutoModel.from_pretrained(name, revision=revision, local_files_only=True).to(modeling.pick_device()).eval()
+    middle, spread = (torch.tensor(v, device=model.device).view(1, 3, 1, 1) for v in (mean, std))
+    return lambda x: model(pixel_values=(x - middle) / spread).pooler_output.flatten(1), side
 
 
 def satlas(side: int) -> Tuple[Callable[[Any], Any], int]:
@@ -76,6 +79,8 @@ BACKBONES: Dict[str, Callable[[], Tuple[Callable[[Any], Any], int]]] = {
     PLAIN: lambda: hugging_face(damage.BASE, 224),
     WEB: lambda: hugging_face("facebook/dinov2-base", 224),
     AERIAL: lambda: satlas(256),  # its windows divide 256
+    # The satellite version has its own normalisation, from its preprocessor_config.json; the web-photo DINOv3s use ImageNet's.
+    SPACE: lambda: hugging_face("facebook/dinov3-vitl16-pretrain-sat493m", 224, (0.430, 0.411, 0.296), (0.213, 0.156, 0.143), "f692fa42da72c6797b67cd73494a168d1120d3ee"),
 }
 
 
@@ -225,7 +230,8 @@ def main() -> None:
         print(f"{d:24}" + "".join(f"{t[d]:>26.3f}" for t in table.values()))
     print(f"{'mean':24}" + "".join(f"{np.mean(list(t.values())):>26.3f}" for t in table.values()))
     out: Dict[str, Any] = {"buildings": len(rows), "auroc": table, "mean_by_seed": spread, "comparisons": {}}
-    for one, other, rule, title in ((WEB, PLAIN, worth_training, "worth training whole"), (AERIAL, PLAIN, worth_training, "worth training whole"), (AERIAL, WEB, worth_asking, "DINOv3 satellite worth asking for")):
+    for one, other, rule, title in ((WEB, PLAIN, worth_training, "worth training whole"), (AERIAL, PLAIN, worth_training, "worth training whole"), (AERIAL, WEB, worth_asking, "DINOv3 satellite worth asking for"),
+                                    (SPACE, PLAIN, worth_training, "worth training whole"), (SPACE, AERIAL, worth_asking, "worth its size and licence")):
         c = compare(table[one], table[other])
         c["passes"] = rule(c)
         out["comparisons"][f"{one} - {other}"] = c
