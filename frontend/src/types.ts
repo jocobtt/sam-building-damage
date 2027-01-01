@@ -63,10 +63,20 @@ export interface Change {
 /** Counts by grade name: "no damage", "minor", "major", "destroyed". */
 export type Counts = Record<string, number>;
 
+/** How the after image lines up with the before one, and what was done about it. */
+export interface Alignment {
+  trusted: boolean; // false: could not confirm the two show the same place
+  moved: boolean; // the after image was shifted to match
+  dx: number;
+  dy: number;
+  off_edge: number; // buildings left out because the shifted image does not cover them
+}
+
 /** POST /api/compare, and the part of every grade answer that changes. */
 export interface GradeState {
   levels: Counts;
   structural?: Counts | null;
+  worth_checking?: number; // graded "no damage", but not surely
   change: Change;
   corrected: number;
   can_undo: boolean;
@@ -76,6 +86,7 @@ export interface CompareResult extends GradeState {
   id: string;
   seconds: number;
   threshold: number;
+  alignment?: Alignment | null;
 }
 
 /** POST /api/compare/{id}/relabel | undo | review */

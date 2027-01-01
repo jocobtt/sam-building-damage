@@ -106,6 +106,24 @@ def bootstrap(results: Sequence[PairResult], rounds: int = 2000, seed: int = 0) 
     return out
 
 
+def group_mean(groups: Dict[str, Sequence[PairResult]], key: str, rounds: int = 2000, seed: int = 0) -> Tuple[float, float, float]:
+    """The metric averaged over groups (disasters), each counting once however many buildings it has, with a 95% range.
+
+    The range resamples the groups and then the pairs inside each, so it says how much the figure could move with a
+    different set of disasters, not just different images of these ones. With a handful of groups it is wide, and rightly so.
+    """
+    rng = np.random.default_rng(seed)
+    names = sorted(groups)
+
+    def resampled(name: str) -> float:
+        pairs = groups[name]
+        return metrics([pairs[i] for i in rng.integers(0, len(pairs), len(pairs))])[key]
+
+    draws = np.array([np.nanmean([resampled(names[g]) for g in rng.integers(0, len(names), len(names))]) for _ in range(rounds)])
+    low, high = np.nanpercentile(draws, [2.5, 97.5])
+    return float(np.nanmean([metrics(groups[n])[key] for n in names])), float(low), float(high)
+
+
 def paired_difference(a: Sequence[PairResult], b: Sequence[PairResult], key: str, rounds: int = 2000, seed: int = 0) -> Optional[Tuple[float, float, float]]:
     """metric(b) - metric(a) on the same pairs, with a 95% range from resampling pairs (the same draw for both)."""
     if len(a) != len(b) or not a:

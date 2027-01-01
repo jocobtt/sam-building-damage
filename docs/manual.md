@@ -403,7 +403,8 @@ and shares, plus how many footprints are unchanged, altered or gone. A wipe slid
 slides between the two dates, the confidence slider re-grades live, and the GeoJSON download carries each
 building's damage level and footprint change. Grading is only as good as the models behind it: see the
 scores above, and the classifier was trained on xBD imagery, so it is not meant for other sources. The
-images must line up (xBD pairs do; two unrelated photos won't), and a size mismatch is refused.
+images must be the same size. If the after image is 4 to 40 px out of line it is moved to match, the page says so, and the GeoJSON stays in the before image's
+coordinates. If no shift makes the two match (two different places, a rotation, another scale), the page warns that the results can't be trusted.
 
 Images larger than 512 px are cut into overlapping 512 px windows (the size the models were trained
 on); each is detected and encoded once, duplicate boxes in the overlaps are merged, and the masks
@@ -445,7 +446,12 @@ building's before and after crops, which is what the next section builds.
 
 ### Damage classifier
 
-`make train-damage-local` (or `uv run python run.py damage --config configs/damage-xbd-context-e4.yaml`) runs
+`make train-damage-local` trains the served classifier, `building-damage-xbd-events` (`configs/damage-xbd-events.yaml`), on crops that `experiments/prepare_xbd_buildings.py` cuts first
+(about 6 minutes; needs the outlines, and `tier3-00002` to `tier3-00005-of-00021` of the xBD mirror, 1.9 GB, in `.local/xbd/more/`). Results: [evaluation.md](evaluation.md), section 9. Its extra settings are
+`precut` (read those crops), `exclude` (leave disasters out), `varied` (each date its own light and position) and `undamaged_bias` (favour "no damage" when predicting; saved with the weights).
+The rest of this section is about the classifiers before it, which train straight from the pairs.
+
+`uv run python run.py damage --config configs/damage-xbd-context-e4.yaml` runs
 `sample_buildings -> train_classifier -> evaluate_classifier -> promote_classifier_if_better`. Each
 building is cut out of both images (a window `context` times its size, at least 40 px, resized to `crop_size` px; the default is 1.6x at 64 px, the best config uses 2.5x at 96 px) and one
 shared ResNet-18 reads both crops; a small head sees the two feature vectors and their difference and
@@ -458,7 +464,7 @@ Data: `experiments/prepare_xbd_pairs.py` pools every shard in `.local/xbd` into 
 held-out test pairs the detector never saw, and everything else split into train and validation. With
 the test shard and 9 of xBD's 17 train shards (4.9 GB downloaded, 1,471 train / 128 validation pairs,
 5 GB prepared) an 8-epoch run takes 15 to 37 minutes on the Mac, depending on crop size. `configs/damage-xbd.yaml` is the first, smaller
-run (561 train pairs, 3 shards), kept for comparison; use `configs/damage-xbd-context-e4.yaml`. The crop settings
+run (561 train pairs, 3 shards), kept for comparison. The crop settings
 are saved with the weights, so serving cuts buildings out the way training did.
 
 `experiments/score_damage.py` on the 40 held-out pairs (1,428 buildings, 8 disasters), true footprints
@@ -471,7 +477,7 @@ unless noted:
 | 1,471 train pairs (`-more`) | 0.78 | 0.73 | 0.98 | 0.94 |
 | 1,471 pairs + colour jitter (`-more-jitter`) | 0.78 | 0.73 | 0.99 | 0.93 |
 | 2.5x window at 96 px, 8 epochs (`-context`) | 0.80 | 0.76 | 0.99 | 0.95 |
-| same, 4 epochs (`-context-e4`, the default) | 0.80 | 0.76 | 0.98 | 0.95 |
+| same, 4 epochs (`-context-e4`) | 0.80 | 0.76 | 0.98 | 0.95 |
 | `-context-e4`, buildings the finder found (68% of them) | 0.80 | 0.75 | 0.98 | 0.96 |
 
 Nearly tripling the data helped; jitter made no measurable difference (it scored higher on validation
@@ -536,7 +542,7 @@ in the app as a second view (below).
 
 In the before/after mode, `--structural building-damage-structural` (`make app-damage` passes it) adds a switch under Display:
 "Overall grade" (what the colours showed before, and the one you fix by hand) or "Roofs and walls" (the building-only classifier, with
-its own counts and legend), and an "Only damaged buildings" box that hides everything graded no damage, in either view. The roofs
+its own counts and legend), and an "Only damaged or worth checking" box that hides the rest, in either view. The roofs
 view has no hand fixes of its own: the fixes and the review feed the overall grade, which is what xBD's labels mean. The GeoJSON
 carries both (`damage` and `structural_damage`), and `overlay.png?view=structural&minimum=1` draws the same pictures. A flooded
 street is the quickest way to see the two disagree: on a Hurricane Harvey sample the overall grade calls most of 117 buildings major
@@ -593,7 +599,43 @@ the chain finds 0.58 of the labelled buildings (0.51 to 0.67), 0.62 of what it r
 0.76, and the right grade reaches 0.46 of all labelled buildings (0.38 to 0.56), up from 0.43. That is a real but modest
 gain: the gains add up, and the chain still misses four labelled buildings in ten. The decoder is trained on satellite
 imagery and should be used for before/after work only; the WHU decoder stays the better choice for 0.3 m aerial photos.
-`make app-damage` serves them (finder `building-detector-xbd-more`, decoder `sam-buildings-xbd`, classifier `-context-e4`); `make app` keeps the WHU decoder for aerial photos. The cluster copy still runs the originals.
+`make app-damage` served these until the next change (finder `building-detector-xbd-more`, decoder `sam-buildings-xbd`, classifier `-context-e4`); `make app` keeps the WHU decoder for aerial photos. The cluster copy still runs the originals.
+
+**Separate outlines and overlapping windows.** The footprint raster merges buildings that touch, about a third of them. `experiments/fetch_xbd_outlines.py` fetches xBD's original outlines
+(57 MB, from `isp-uv-es/xview2-taco`, same licence) into `.local/xbd/outlines/`, `prepare_xbd_detector.py --outlines` labels tiles with one box per building, and
+`configs/detector-xbd-outlines.yaml` trains on them (about 32 minutes). A finder now looks through windows that overlap by at least a quarter, the size of its training tiles (saved with its
+weights). `make app-damage` serves `building-detector-xbd-outlines`. Results: [evaluation.md](evaluation.md), section 8. Three things follow:
+
+- The windows changed for **every** finder, so detections differ slightly from before. The local drift reference is measured again by itself; for the cluster, run `make promote-models` before deploying
+  a new app image. Uploads logged before the change were seen through the old windows, so a shift right after it may be that.
+- Reviewed images are exported with one box per building (`boxes`), so retraining the finder on them keeps touching buildings apart. The mask is used only for a review that lists no buildings.
+- `evaluate_chain.py` scores against merged regions unless given `--truth outlines`; `score_unseen.py` uses outlines unless given `--truth regions`.
+
+**Four looks and "worth checking".** The finder looks at every image as it is, mirrored, upside down and turned a quarter, and averages what it sees (`segment.VIEWS`), about a second more per 1024 px image on the Mac. Averaging
+lowers scores, so the app starts from 0.04 less than the confidence stored with a finder (`segment.confidence`). In the before/after mode, a building graded "no damage" with at least a 25% chance of some
+(`damage.WORTH_CHECKING`) is drawn yellow-green, counted as "Worth checking" and carries `worth_checking` in the GeoJSON; its grade does not change, and grading it by hand settles it. Results:
+[evaluation.md](evaluation.md), section 10. As with the windows above, detections differ slightly for every finder: run `make promote-models` before deploying a new app image, and expect a one-off shift in the drift report.
+
+A finder on many tiles needs memory: `parts: 2` in a detector config works through each batch in halves (`configs/detector-xbd-events-a.yaml`).
+
+### Fresh pairs and unseen disasters
+
+`experiments/score_unseen.py` scores the production chain on xBD pairs nothing here was trained, tuned or gated on: new pairs from the ten training disasters, and
+pairs from nine others (xBD's "tier 3"). Results and what they mean: [evaluation.md](evaluation.md), sections 7 and 8. It needs four shards of the same mirror
+(1.9 GB): `test-00001-of-00006`, `test-00002-of-00006`, `tier3-00000-of-00021` and `tier3-00001-of-00021`, in **`.local/xbd/fresh/`**. Do not put them directly in
+`.local/xbd`: `prepare_xbd_pairs.py` pools every parquet there into the training set. It also needs the outlines (above). Scoring takes about 30 minutes on the Mac, resumes if stopped, and is cached per
+model version. It refuses the served `building-damage-xbd-events`, which has trained on other pairs of those nine disasters: `score_events.py` measures that one.
+Use the validation pairs or the old 40 to choose settings, and this only to report: each look at it makes it a weaker yardstick.
+
+### Disasters outside xBD
+
+`experiments/fetch_new_disasters.py` downloads Ida-BD and two events of EBD (1.7 GB, into `.local/new`), and `python -m experiments.score_new_disasters` scores the served models on them, next to the fresh xBD pairs.
+Results: [evaluation.md](evaluation.md), section 11. For reporting only: do not train on them or choose a setting with them.
+
+To train on Hurricanes Laura and Delta of EBD (1.4 GB, kept apart in `.local/ebd-candidates`): `fetch_new_disasters.py --train`, then `python -m experiments.prepare_ebd_buildings`, then the `damage` pipeline with
+`configs/damage-xbd-ebd.yaml`. `python -m experiments.compare_damage` applies the pass rules. It did not pass, nor did it help on Hurricane Ida (`python -m experiments.score_hurricane_option`; [evaluation.md](evaluation.md), section 13), so the app does not serve it.
+
+The app lines up pairs that are a few pixels apart (`sam_plat/align.py`; [evaluation.md](evaluation.md), section 12). The scores above were made without it.
 
 ## Experiments
 
@@ -614,6 +656,12 @@ images of the last `train` run or the registry, and log to the local MLflow (`ma
 - `score_structural.py`: the building-only classifier against the all-purpose one, by kind of disaster, on held-out pairs.
 - `damage_cues.py`: does the damage classifier read the building or its surroundings, by kind of disaster (grey-out ablation on validation and test pairs).
 - `evaluate_chain.py`: the whole chain (finder, decoder, classifier) scored end to end on the held-out xBD pairs, with ranges that resample pairs; `sam_plat/evaluation.py` holds the scoring.
+- `fetch_xbd_outlines.py`: xBD's original building outlines, one per building (see above).
+- `score_unseen.py`: the chain and both classifiers on fresh pairs and on nine disasters never trained on (see above).
+- `prepare_xbd_buildings.py`: the damage classifier's training crops, cut from the finder's own boxes (see Damage classifier).
+- `score_events.py`: the old and new damage classifiers in the chain on the fresh pairs, each unseen disaster graded by a version trained without it.
+- `compare_finders.py`: two finders on pairs neither trained on, for choosing between them; `score_finder.py`: one look against four in the chain, on the fresh pairs.
+- `fetch_new_disasters.py`, `score_new_disasters.py`: the served models on Hurricane Ida, and their grades on two more events outside xBD (see above).
 - `prepare_xbd_detector.py`: a larger before-event training set for the finder from the pair dataset's unseen train pairs (`configs/detector-xbd-more.yaml`).
 - `retrain_check.py`: is a retrain worth starting (reviews against the gates, the last attempt, drift); `--run` starts the ones that are.
 - `feedback_report.py`, `export_feedback.py`: what the corrections made in the app say about the finder and the damage classifier, and the reviewed data as training sets (see Feedback; `run.py detector-feedback` and `run.py damage-feedback` retrain on them).

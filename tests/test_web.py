@@ -282,3 +282,30 @@ def test_without_a_structural_classifier_there_is_no_roofs_view(compare_client):
     assert "structural" not in result and "structural_name" not in result["buildings"][0]
     assert compare_client.get(f"/api/compare/{result['id']}/overlay.png?view=structural").status_code == 404
     assert compare_client.get(f"/api/compare/{result['id']}/overlay.png?minimum=1").status_code == 200  # the filter works on the overall grade
+
+
+def test_a_shifted_after_image_is_lined_up_shown_and_saved_that_way(segmenter, tiny_resnet, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from sam_plat import damage, feedback
+    from sam_plat.web import create_app
+
+    noise = np.random.default_rng(0).integers(1, 255, (24, 24, 3), dtype=np.uint8)
+    before = Image.fromarray(noise).resize((192, 192), 3)
+    after = Image.new("RGB", before.size)
+    after.paste(before, (8, 6))
+    other = Image.fromarray(noise[::-1, ::-1].copy()).resize((192, 192), 3)
+    store = feedback.Store(tmp_path)
+    client = TestClient(create_app(segmenter, {"detector": "d v1"}, classifier=damage.load_base(tiny_resnet).eval(), feedback=store))
+    keys = [client.post("/api/analyze", content=png(image)).json()["id"] for image in (before, after, other)]
+
+    result = client.post("/api/compare", json={"before": keys[0], "after": keys[1], "threshold": segment.FLOOR}).json()
+    assert result["alignment"]["moved"] and (result["alignment"]["dx"], result["alignment"]["dy"]) == (8, 6)
+    shown = np.asarray(Image.open(io.BytesIO(client.get(f"/api/compare/{result['id']}/after.png").content)))
+    assert np.array_equal(shown[:180, :180], np.asarray(before)[:180, :180])
+    assert client.post(f"/api/compare/{result['id']}/review").json()["reviewed"]
+    saved = Image.open(store.root / "images" / f"{store.damage_reviews()[0]['after']}.png")
+    assert np.array_equal(np.asarray(saved.convert("RGB")), shown)  # what people reviewed is what a retrain will read
+
+    unrelated = client.post("/api/compare", json={"before": keys[0], "after": keys[2], "threshold": segment.FLOOR}).json()
+    assert not unrelated["alignment"]["trusted"] and not unrelated["alignment"]["moved"]

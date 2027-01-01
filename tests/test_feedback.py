@@ -177,7 +177,7 @@ def test_export_writes_a_dataset_the_detector_pipeline_can_read(tmp_path):
     total = 0
     for split in ("train", "validation"):
         data = load_dataset(str(tmp_path / "out"), split=split)
-        assert set(data.column_names) == {"image", "mask", "source"}
+        assert set(data.column_names) == {"image", "mask", "boxes", "source"}
         for row in data.select(range(min(3, len(data)))):
             assert row["image"].size == row["mask"].size and max(row["image"].size) <= segment.TILE
             assert set(np.unique(np.asarray(row["mask"]))) <= {0, 255}
@@ -275,3 +275,19 @@ def test_no_interval_is_claimed_from_a_handful_of_images():
     few = [review(f"i{k}", 0.5, [(0.9, "kept")] * 5, added=[10]) for k in range(feedback.MIN_FOR_INTERVAL - 1)]
     result = feedback.bootstrap(few, 0.5)
     assert result["precision"]["low"] is None and result["recall"]["high"] is None and result["recall"]["value"] == pytest.approx(5 / 6)
+
+
+def test_touching_buildings_stay_two_boxes_in_the_export(tmp_path):
+    from sam_plat import detection
+
+    store = Store(tmp_path / "fb")
+    image = Image.fromarray(np.random.default_rng(0).integers(0, 255, (200, 300, 3), dtype=np.uint8))
+    mask = np.zeros((200, 300), dtype=bool)
+    mask[50:90, 100:180] = True  # two houses sharing a wall, one of them drawn in by hand
+    store.save_mask("reviews", "r", mask)
+    kept = {"box": [100, 50, 140, 90], "score": 0.9, "area": 1600, "verdict": "kept"}
+    removed = {"box": [10, 10, 40, 40], "score": 0.6, "area": 900, "verdict": "removed"}
+    store.append("review", "r", image=store.save_image(image), threshold=0.5, model={}, buildings=[kept, removed], added=[{"box": [140, 50, 180, 90], "area": 1600}], size=[300, 200])
+    feedback.export_tiles(store, tmp_path / "out", val_fraction=0.0)
+    (_, boxes), = detection.load_tiles(str(tmp_path / "out"), "train", 1, class_id=255)
+    assert sorted(boxes.tolist()) == [[100, 50, 140, 90], [140, 50, 180, 90]]

@@ -196,8 +196,54 @@ describe("before and after", () => {
     expect(overlay()).toBe("/api/compare/cmp1/overlay.png?view=structural");
     expect(screen.getByRole("heading", { name: "Damage to roofs and walls" })).toBeInTheDocument();
     expect(screen.getByText("70%")).toBeInTheDocument(); // 7 of 10 destroyed on the roofs-and-walls counts
-    await userEvent.click(screen.getByLabelText("Only damaged buildings"));
+    await userEvent.click(screen.getByLabelText("Only damaged or worth checking"));
     expect(overlay()).toBe("/api/compare/cmp1/overlay.png?view=structural&minimum=1");
+  });
+
+  it("points out buildings worth checking, in the overall view only", async () => {
+    serveCompare({
+      "GET /api/info": () => json({ ...PAIR, structural: "structural v1", structural_view: true }),
+      "POST /api/compare": () => json({ ...RESULT, worth_checking: 4, structural: { "no damage": 10, minor: 0, major: 0, destroyed: 0 } }),
+    });
+    await openPair();
+    expect(screen.getByTestId("worth-checking")).toHaveTextContent("Worth checking4");
+    await userEvent.click(screen.getByRole("button", { name: "Roofs and walls" }));
+    expect(screen.queryByTestId("worth-checking")).not.toBeInTheDocument();
+  });
+
+  it("updates what is worth checking after a regrade", async () => {
+    serveCompare({
+      "POST /api/compare": () => json({ ...RESULT, worth_checking: 1 }),
+      "POST /api/compare/cmp1/relabel": () => json({ ...RESULT, hit: true, level: 3, predicted: 0, corrected: 1, can_undo: true, worth_checking: 0 }),
+    });
+    await openPair();
+    expect(screen.getByTestId("worth-checking")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Destroyed" }));
+    fireEvent.pointerDown(screen.getByTestId("draw-layer"), { clientX: 20, clientY: 30, button: 0, pointerId: 1 });
+    await screen.findByText("1 regraded");
+    expect(screen.queryByTestId("worth-checking")).not.toBeInTheDocument();
+  });
+
+  it("shows a shifted after image as it was graded, and says it was moved", async () => {
+    serveCompare({ "POST /api/compare": () => json({ ...RESULT, alignment: { trusted: true, moved: true, dx: 3, dy: -4, off_edge: 1 } }) });
+    await openPair();
+    expect(screen.getByText("The after image was 5 px out of line, so it was moved to match. 1 building at the edge fell outside it and was left out.")).toBeInTheDocument();
+    expect(document.querySelector("img.layer")).toHaveAttribute("src", "/api/compare/cmp1/after.png");
+    expect(document.querySelector("img.before")).toHaveAttribute("src", "/api/pairs/0/before.png");
+  });
+
+  it("warns when the two images may not show the same place, and moves nothing", async () => {
+    serveCompare({ "POST /api/compare": () => json({ ...RESULT, alignment: { trusted: false, moved: false, dx: 0, dy: 0, off_edge: 0 } }) });
+    await openPair();
+    expect(screen.getByText(/Couldn't confirm that these two images line up/)).toBeInTheDocument();
+    expect(document.querySelector("img.layer")).toHaveAttribute("src", "/api/pairs/0/after.png");
+  });
+
+  it("says nothing about images that already line up", async () => {
+    serveCompare({ "POST /api/compare": () => json({ ...RESULT, worth_checking: 0, alignment: { trusted: true, moved: false, dx: 0, dy: 0, off_edge: 0 } }) });
+    await openPair();
+    expect(screen.queryByText(/line up|out of line/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("worth-checking")).not.toBeInTheDocument();
   });
 
   it("stops grading on Escape", async () => {

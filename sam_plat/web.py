@@ -2,7 +2,7 @@
 
     uv run python -m sam_plat.web --detector building-detector-whu --decoder sam-buildings-whu
     uv run python -m sam_plat.web --detector building-detector-xbd --decoder sam-buildings-whu \
-        --damage building-damage-xbd-context-e4          # adds the before/after mode
+        --damage building-damage-xbd-events          # adds the before/after mode
 
 Loads the `production` version of each model from the ZenML registry (the stack you last
 activated), so a newly promoted model is what the next start serves. Name a model as `name:3` to pin
@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 
+from sam_plat import align
 from sam_plat import assess as assessing
 from sam_plat import damage
 from sam_plat import damage_feedback
@@ -39,7 +40,7 @@ from sam_plat import feedback as feedbacks
 from sam_plat import monitoring
 from sam_plat import telemetry
 from sam_plat import vector
-from sam_plat.segment import FLOOR, MAX_SIDE, Instance, Segmenter
+from sam_plat.segment import FLOOR, MAX_SIDE, Instance, Segmenter, confidence
 
 STATIC = Path(__file__).with_name("static")  # the built React app (frontend/); `make ui` writes it
 NOT_BUILT = (
@@ -203,13 +204,16 @@ def create_app(
     pair_of: Dict[str, tuple] = {}  # assessment -> (before image, after image)
     grades: Dict[tuple, assessing.Corrections] = {}  # (before image, after image) -> grades set by hand, kept across thresholds
 
+    fits: Dict[tuple, align.Fit] = {}  # (before image, after image) -> the shift between them
+
     def remember(key: str, analysis: Any) -> None:
         analyses[key] = analysis
         while len(analyses) > KEEP_IMAGES:
             old, _ = analyses.popitem(last=False)
             edits.pop(old, None)
-            for stale in [k for k in grades if old in k]:
-                del grades[stale]
+            for by_pair in (grades, fits):
+                for stale in [k for k in by_pair if old in k]:
+                    del by_pair[stale]
             for cache in (masks, found):
                 for stale in [k for k in cache if k[0] == old]:
                     del cache[stale]
@@ -531,9 +535,11 @@ def create_app(
         try:
             pair = (request.before, request.after)
             with exclusive():
+                if pair not in fits and analyses[pair[0]].image.size == analyses[pair[1]].image.size:
+                    fits[pair] = align.fit(analyses[pair[0]].image, analyses[pair[1]].image)
                 result = assessing.assess(
                     analyses[request.before], analyses[request.after], threshold, classifier, instances,
-                    grades.setdefault(pair, assessing.Corrections()), structural,
+                    grades.setdefault(pair, assessing.Corrections()), structural, fits.get(pair),
                 )  # fmt: skip
         except ValueError as error:
             raise HTTPException(400, str(error))
@@ -571,9 +577,9 @@ def create_app(
         predicted = int(result.predicted[index])
         result.corrections.set(item.box, request.level)
         if feedback is not None:
-            before, after = pair_of[key]
+            before, _ = pair_of[key]
             append_event(
-                "relabel", before=feedback.save_image(analyses[before].image), after=feedback.save_image(analyses[after].image),
+                "relabel", before=feedback.save_image(analyses[before].image), after=feedback.save_image(result.after_image),
                 box=list(item.box), predicted=predicted, level=request.level, probabilities=[round(float(p), 4) for p in result.proba[index]],
                 model=model_info(),
             )  # fmt: skip
@@ -584,9 +590,9 @@ def create_app(
         result = held(key)
         box = result.corrections.undo()
         if box is not None and feedback is not None:
-            before, after = pair_of[key]
+            before, _ = pair_of[key]
             append_event(
-                "undo", before=feedbacks.image_id(analyses[before].image), after=feedbacks.image_id(analyses[after].image),
+                "undo", before=feedbacks.image_id(analyses[before].image), after=feedbacks.image_id(result.after_image),
                 box=list(box), model=model_info(),
             )  # fmt: skip
         return {"undone": box is not None, **grade_state(result)}
@@ -597,12 +603,12 @@ def create_app(
         if feedback is None:
             raise HTTPException(404, "this server was started without feedback (--no-feedback)")
         result = held(key)
-        before, after = pair_of[key]
+        before, _ = pair_of[key]
         levels = [int(v) for v in result.levels]
         event = uuid.uuid4().hex
         feedback.save_labels("damage-labels", event, damage_feedback.label_mask(result.shape, list(zip(result.before, levels))))
         append_event(
-            "damage_review", event, before=feedback.save_image(analyses[before].image), after=feedback.save_image(analyses[after].image),
+            "damage_review", event, before=feedback.save_image(analyses[before].image), after=feedback.save_image(result.after_image),
             threshold=result.threshold, model=model_info(), size=[result.shape[1], result.shape[0]],
             buildings=[
                 {"box": [int(v) for v in item.box], "area": item.area, "predicted": int(guess), "final": level,
@@ -623,6 +629,11 @@ def create_app(
         if minimum not in range(len(damage.LEVELS)):
             raise HTTPException(400, f"minimum is 0-{len(damage.LEVELS) - 1}")
         return Response(to_png(result.overlay(view, minimum), "RGBA"), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/compare/{key}/after.png")
+    def compare_after(key: str) -> Response:
+        """The after image as it was graded: moved onto the before image if the two were apart."""
+        return Response(to_png(np.asarray(held(key).after_image.convert("RGB")), "RGB"), media_type="image/png", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/compare/{key}/buildings.geojson")
     def compare_geojson(key: str) -> Response:
@@ -808,7 +819,7 @@ def main() -> None:
         "detector": served_label(args.detector, detector_version),
         "decoder": decoder_label,
         "sam": sam_name + (" (fp16 encoder)" if args.encoder_precision == "fp16" else ""),
-        "threshold": detector_meta.get("confidence_threshold"),
+        "threshold": confidence(detector_meta, 0.5),
         "detector_f1": detector_meta.get("candidate_f1"),
     }
     store = None if args.no_feedback else feedbacks.Store(args.feedback)

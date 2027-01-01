@@ -28,6 +28,7 @@ def detector_pipeline(
     seed: int = 0,
     min_f1: float = 0.5,
     device: str = "auto",
+    parts: int = 1,
 ) -> None:
     train_tiles, val_tiles = sample_tiles(
         dataset_name=dataset_name, class_id=class_id, image_column=image_column,
@@ -37,7 +38,7 @@ def detector_pipeline(
     weights = train_detector(
         train_tiles=train_tiles, val_tiles=val_tiles, model_name=model_name, epochs=epochs,
         batch_size=batch_size, learning_rate=learning_rate, eval_every=eval_every,
-        seed=seed, device=device,
+        seed=seed, device=device, parts=parts,
     )  # fmt: skip
     metrics = evaluate_detector(
         val_tiles=val_tiles, detector_weights=weights, model_name=model_name,

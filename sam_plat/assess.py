@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from sam_plat import change, damage, telemetry, vector
+from sam_plat import align, change, damage, telemetry, vector
 from sam_plat.feedback import contains
 from sam_plat.segment import Analysis, Instance
 
@@ -20,6 +20,7 @@ Box = Tuple[int, int, int, int]
 # green -> red; the legend always carries the names and counts, so colour is never the only cue
 LEVEL_COLORS = ((47, 191, 113), (242, 212, 61), (242, 140, 40), (224, 49, 49))
 ADDED_COLOR = (0, 160, 255)
+CHECK_COLOR = (174, 222, 90)  # graded "no damage", but worth checking: between green and yellow
 VIEWS = ("overall", "structural")
 
 
@@ -63,6 +64,9 @@ class Assessment:
     corrections: Corrections = field(default_factory=Corrections, repr=False)
     threshold: Optional[float] = None  # the finder's confidence this was built at
     structural: Optional[np.ndarray] = field(default=None, repr=False)  # (len(before), 4) from the building-only classifier, if any
+    after_image: Any = field(default=None, repr=False)  # the after image as graded: moved onto the before image if they were apart
+    alignment: Optional[align.Fit] = None  # None: nobody measured it
+    off_edge: int = 0  # before-buildings left out because the moved after image doesn't reach them
 
     @property
     def predicted(self) -> np.ndarray:
@@ -73,6 +77,12 @@ class Assessment:
     def levels(self) -> np.ndarray:
         """What is shown: the classifier's grade, or the one a person set."""
         return np.array([self.corrections.levels.get(item.box, int(p)) for item, p in zip(self.before, self.predicted)], dtype=int)
+
+    @property
+    def worth_checking(self) -> np.ndarray:
+        """Which buildings the classifier graded "no damage" without being sure. A grade set by hand settles it."""
+        unsure = [bool(p[0] == p.max() and 1 - p[0] >= damage.WORTH_CHECKING) for p in self.proba]
+        return np.array([u and item.box not in self.corrections.levels for item, u in zip(self.before, unsure)], dtype=bool)
 
     @property
     def structural_levels(self) -> np.ndarray:
@@ -106,8 +116,12 @@ class Assessment:
         levels = self.levels
         out = {
             "levels": {name: int((levels == k).sum()) for k, name in enumerate(damage.LEVELS)},
+            "worth_checking": int(self.worth_checking.sum()),  # these are also counted as "no damage" above
             "change": self.comparison.counts(),
         }
+        if self.alignment is not None:
+            fit = self.alignment
+            out["alignment"] = {"dx": fit.dx, "dy": fit.dy, "match": round(fit.match, 3), "trusted": fit.trusted, "moved": fit.moves, "off_edge": self.off_edge}
         if self.structural is not None:
             out["structural"] = {name: int((self.structural_levels == k).sum()) for k, name in enumerate(damage.LEVELS)}
         return out
@@ -116,9 +130,9 @@ class Assessment:
         out = [
             {
                 "box": [int(v) for v in item.box], "level": int(level), "name": damage.LEVELS[level],
-                "predicted": int(guess), "probabilities": [round(float(p), 3) for p in probs], "change": status,
+                "predicted": int(guess), "probabilities": [round(float(p), 3) for p in probs], "worth_checking": bool(check), "change": status,
             }
-            for item, level, guess, probs, status in zip(self.before, self.levels, self.predicted, self.proba, self.status)
+            for item, level, guess, probs, check, status in zip(self.before, self.levels, self.predicted, self.proba, self.worth_checking, self.status)
         ]  # fmt: skip
         if self.structural is not None:
             for entry, level, probs in zip(out, self.structural_levels, self.structural):
@@ -129,7 +143,8 @@ class Assessment:
         """(height, width, 4) uint8: each before-building in its damage colour, added buildings in blue.
 
         `view` is "overall" (the grade shown, hand fixes included) or "structural" (the building-only classifier).
-        `minimum` hides buildings graded below it, and the added ones, so `minimum=1` shows only damaged buildings.
+        `minimum` hides buildings graded below it, and the added ones, so `minimum=1` shows only damaged buildings
+        and, in the overall view, those worth checking (in their own colour at any `minimum` up to 1).
         """
         if view not in VIEWS:
             raise ValueError(f"view is one of {VIEWS}")
@@ -143,17 +158,20 @@ class Assessment:
         if minimum <= 0:
             for j in self.comparison.added:
                 paint(self.after[j], ADDED_COLOR)
-        for item, level in zip(self.before, shown):
-            if level >= minimum:
+        check = self.worth_checking if view == "overall" else np.zeros(len(self.before), dtype=bool)
+        for item, level, unsure in zip(self.before, shown, check):
+            if unsure and minimum <= 1:
+                paint(item, CHECK_COLOR)
+            elif level >= minimum:
                 paint(item, LEVEL_COLORS[level])
         return rgba
 
     def geojson(self) -> Dict[str, Any]:
         items = self.before + [self.after[j] for j in self.comparison.added]
         extra = [
-            {"damage": damage.LEVELS[level], "damage_level": int(level), "change": status, "corrected": bool(level != guess)}
-            for level, guess, status in zip(self.levels, self.predicted, self.status)
-        ] + [{"damage": None, "damage_level": None, "change": "added"} for _ in self.comparison.added]  # fmt: skip
+            {"damage": damage.LEVELS[level], "damage_level": int(level), "change": status, "corrected": bool(level != guess), "worth_checking": bool(check)}
+            for level, guess, check, status in zip(self.levels, self.predicted, self.worth_checking, self.status)
+        ] + [{"damage": None, "damage_level": None, "change": "added", "worth_checking": False} for _ in self.comparison.added]  # fmt: skip
         if self.structural is not None:
             for entry, level in zip(extra, self.structural_levels):
                 entry.update(structural_damage=damage.LEVELS[level], structural_level=int(level))
@@ -170,12 +188,15 @@ def assess(
     instances: Callable[[Analysis, float], List[Instance]],
     corrections: Optional[Corrections] = None,
     structural: Any = None,
+    alignment: Optional[align.Fit] = None,
 ) -> Assessment:
     """`instances(analysis, threshold)` is the building finder's masks (the caller may cache them).
 
     `corrections` are grades set by hand for this pair; pass the same object for every threshold.
     `structural` is a second classifier that reads only the building (Crop.focus "building"): it grades roofs and walls
     without the water, debris or burnt ground around them.
+    `alignment` is the shift between the images (align.fit). If it calls for a move, the after image and its buildings are moved onto
+    the before image, so every box, grade and map coordinate stays in the before image's pixels.
     """
     if before.image.size != after.image.size:
         raise ValueError(
@@ -183,9 +204,14 @@ def assess(
             "a comparison needs two images of the same size covering the same place"
         )
     found_before, found_after = instances(before, threshold), instances(after, threshold)
+    after_image, off_edge = after.image, 0
+    if alignment is not None and alignment.moves:
+        after_image, found_after = align.onto_before(after.image, alignment), align.moved(found_after, alignment, before.image.size)
+        kept = [item for item, seen in zip(found_before, align.covered(found_before, alignment, before.image.size)) if seen]
+        found_before, off_edge = kept, len(found_before) - len(kept)
     if found_before:
         with telemetry.stage("classify"):
-            crops = np.stack([damage.crop_pair(before.image, after.image, item.box, classifier.crop, footprint=item) for item in found_before])
+            crops = np.stack([damage.crop_pair(before.image, after_image, item.box, classifier.crop, footprint=item) for item in found_before])
             proba = damage.predict_proba(classifier, crops)
     else:
         proba = np.zeros((0, len(damage.LEVELS)))
@@ -193,12 +219,12 @@ def assess(
     if structural is not None:
         if found_before:
             with telemetry.stage("classify_structural"):
-                crops = np.stack([damage.crop_pair(before.image, after.image, item.box, structural.crop, footprint=item) for item in found_before])
+                crops = np.stack([damage.crop_pair(before.image, after_image, item.box, structural.crop, footprint=item) for item in found_before])
                 roofs = damage.predict_proba(structural, crops)
         else:
             roofs = np.zeros((0, len(damage.LEVELS)))
     width, height = before.image.size
     return Assessment(
         (height, width), found_before, found_after, change.compare(found_before, found_after), proba, before.georef,
-        corrections if corrections is not None else Corrections(), threshold, roofs,
+        corrections if corrections is not None else Corrections(), threshold, roofs, after_image, alignment, off_edge,
     )  # fmt: skip

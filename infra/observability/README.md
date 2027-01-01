@@ -23,7 +23,7 @@ local/promtool-job.yaml       runs promtool in the cluster from Prometheus's own
 | availability | 99 % of requests answered without a 5xx (probes and `/metrics` aside) | 1 % |
 | latency | 95 % of analyses answered within 30 s of arriving, queueing included | 5 % |
 
-Both are starting points: there has been no real traffic to set them from. 30 s is what the CPU pod can do for one user (18.6 s p50), so on
+Both are starting points: there has been no real traffic to set them from. 30 s is what the CPU pod could do for one user (18.6 s p50, before the finder's windows overlapped; not measured since), so on
 a GPU it should be tighter. Each objective has four burn-rate alerts (page at 14.4x over 1h/5m and 6x over 6h/30m; ticket at 3x over
 1d/2h and 1x over 3d/6h), each also needing a minimum number of requests so that one failure out of three is not an outage. Eight more
 cover the service itself (no target, queue wait, saturation, mixed model versions, memory, restarts, OOM kills) and one watches quality: the

@@ -8,7 +8,7 @@ from zenml.client import Client
 from zenml.config import CachePolicy
 from zenml.types import MarkdownString
 
-from sam_plat import monitoring
+from sam_plat import monitoring, segment
 
 # Editing any of these changes the reference, so it invalidates the cached one.
 CODE = ["sam_plat.monitoring", "sam_plat.detection", "sam_plat.segment"]
@@ -22,8 +22,7 @@ def production_detector(detector: str) -> Tuple[Annotated[str, "detector_label"]
         version = Client().get_model_version(detector, "production")
     except KeyError:
         raise ValueError(f"'{detector}' has no production version, so there is nothing to monitor.")
-    threshold = version.run_metadata.get("confidence_threshold")
-    return f"{detector} v{version.number}", float(threshold) if threshold else 0.5
+    return f"{detector} v{version.number}", segment.confidence(version.run_metadata, 0.5)
 
 
 # Keyed on the detector's label, so a new production version gets a new reference.

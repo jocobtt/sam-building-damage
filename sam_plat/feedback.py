@@ -348,11 +348,15 @@ def export_tiles(store: Store, out_dir: Any, val_fraction: float = 0.2) -> Dict[
     One parquet per split, `train.parquet` and `validation.parquet`, in `out_dir`. Images are
     split whole (never tile by tile), by a hash of the image, so a re-export puts each image
     on the same side. `mask` is 255 on buildings: the model's buildings that were kept plus the ones drawn in.
+    `boxes` has one box for each of them, because a mask merges buildings that touch. It is empty (None) for a review that
+    recorded a mask but no list of buildings, and the mask is used then.
     """
-    from datasets import Dataset, Image
+    from datasets import Dataset, Image, Sequence, Value
+
+    from sam_plat.detection import boxes_in
 
     out = Path(out_dir)
-    rows: Dict[str, Dict[str, List[Any]]] = {s: {"image": [], "mask": [], "source": []} for s in ("train", "validation")}
+    rows: Dict[str, Dict[str, List[Any]]] = {s: {"image": [], "mask": [], "boxes": [], "source": []} for s in ("train", "validation")}
     usable = {"train": 0, "validation": 0}  # tiles with a building: the detector pipeline samples only those
     skipped = 0
     for review in store.reviews():
@@ -365,10 +369,13 @@ def export_tiles(store: Store, out_dir: Any, val_fraction: float = 0.2) -> Dict[
 
         image = PILImage.open(picture).convert("RGB")
         split = "validation" if int(review["image"][:8], 16) % 100 < val_fraction * 100 else "train"
+        listed = [b["box"] for b in review["buildings"] if b["verdict"] == "kept"] + [a["box"] for a in review["added"]]
+        buildings = np.array(listed, dtype=float).reshape(-1, 4)
         for n, (x0, y0, x1, y1) in enumerate(windows(*image.size)):
             rows[split]["image"].append(image.crop((x0, y0, x1, y1)))
             usable[split] += int(mask[y0:y1, x0:x1].any())
             rows[split]["mask"].append(PILImage.fromarray(mask[y0:y1, x0:x1].astype(np.uint8) * 255))
+            rows[split]["boxes"].append(boxes_in(buildings, (x0, y0, x1, y1)).tolist() if listed or not mask.any() else None)
             rows[split]["source"].append(f"{review['image']}:{n}")
     out.mkdir(parents=True, exist_ok=True)
     counts = {"skipped_reviews": skipped, "train_with_buildings": usable["train"], "validation_with_buildings": usable["validation"]}
@@ -378,6 +385,7 @@ def export_tiles(store: Store, out_dir: Any, val_fraction: float = 0.2) -> Dict[
             (out / f"{split}.parquet").unlink(missing_ok=True)  # a file from an earlier export would still be read
             continue
         data = Dataset.from_dict(columns).cast_column("image", Image()).cast_column("mask", Image())
+        data = data.cast_column("boxes", Sequence(Sequence(Value("float32"))))
         data.to_parquet(str(out / f"{split}.parquet"))
         counts[split] = len(columns["image"])
     return counts

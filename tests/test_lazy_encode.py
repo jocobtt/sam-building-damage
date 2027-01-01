@@ -33,24 +33,30 @@ def with_scores(analysis, window_scores):
     return Analysis(analysis.image, np.array(boxes, np.float32), np.array(scores), np.array(owner), analysis.windows, [None] * len(analysis.windows), encode=analysis.encode)
 
 
+def encoded(analysis):
+    return [n for n, e in enumerate(analysis.embeddings) if e is not None]
+
+
 def test_analysis_encodes_nothing_until_a_threshold_needs_it(counted):
     seg, calls = counted
     analysis = seg.analyze(photo(1024, 1024))
-    assert len(analysis.windows) == 4 and analysis.embeddings == [None] * 4 and calls == []
+    # the plain grid of four, then the overlapping windows for buildings on its seams; none encoded yet
+    assert analysis.windows[:4] == segment.windows(1024, 1024) and len(analysis.windows) == 9
+    assert analysis.embeddings == [None] * 9 and calls == []
 
 
 def test_only_windows_with_a_box_above_the_threshold_are_encoded_and_each_only_once(counted):
     seg, calls = counted
     analysis = with_scores(seg.analyze(photo(1024, 1024)), [(0, 0.9), (0, 0.8), (3, 0.3)])  # windows 1 and 2 hold nothing
     seg.ensure_for(analysis, 0.5)
-    assert [e is not None for e in analysis.embeddings] == [True, False, False, False] and len(calls) == 1
+    assert encoded(analysis) == [0] and len(calls) == 1
     seg.ensure_for(analysis, 0.5)
     assert len(calls) == 1  # already there
     seg.mask(analysis, 0.5)
     assert len(calls) == 1  # the decoder reuses it
 
     seg.instances(analysis, 0.2)  # a lower threshold now needs window 3, and only that
-    assert [e is not None for e in analysis.embeddings] == [True, False, False, True] and len(calls) == 2
+    assert encoded(analysis) == [0, 3] and len(calls) == 2
     assert analysis.embeddings[0].shape == (1, 256, 64, 64) and analysis.embeddings[0].dtype.is_floating_point
 
 
@@ -64,7 +70,7 @@ def test_a_box_drawn_by_hand_encodes_the_window_it_falls_in(counted):
     seg, calls = counted
     analysis = seg.analyze(photo(1024, 1024))
     seg.instance_from_box(analysis, (700, 700, 760, 760))  # bottom-right window
-    assert [e is not None for e in analysis.embeddings] == [False, False, False, True] and len(calls) == 1
+    assert encoded(analysis) == [3] and len(calls) == 1
 
 
 def test_masks_are_the_same_whether_encoded_up_front_or_on_demand(counted):

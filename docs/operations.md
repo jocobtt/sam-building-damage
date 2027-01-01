@@ -66,6 +66,20 @@ process, memory measured for one set of models), and it is why `queue` is its ow
 
 ### Measured on one laptop
 
+**With the current finder (2026-12-31).** It looks four ways through overlapping windows, and SAM outlines a building on a seam in an extra window that holds all of it, so a dense image
+now costs more. The same sample image and machine as below, 8 requests per level:
+
+| clients | req/s | p50 | p95 | time waiting for the model | time working |
+|---|---|---|---|---|---|
+| 1 | 0.13 | 7.5 s | 7.6 s | 0.0 s | 7.5 s |
+| 4 | 0.13 | 30.1 s | 30.3 s | 16.9 s | 7.6 s |
+
+Peak memory was 2.49 GiB. This image is a dense one. On four held-out images SAM encoded 9, 8, 4 and 1 windows, where the plain grid has 4: sparse images still gain from encoding on demand, dense ones
+now cost more than the plain grid did. **The CPU pod has not been measured with this code**: at about 4.6 s a window a dense image would take 40 s or more, over the 30 s latency objective, and its memory
+limit was set from the old windows. Measure both before deploying it.
+
+**Before that change (2026-12-14),** which the rest of this section and the CPU figures further down describe:
+
 `make load-test` (stdlib threads posting one 1.6 MB sample image to `/api/analyze`; Apple-silicon GPU; the xBD models; the
 sample finds about 120 buildings; 16 requests per level, so the percentiles are close to the maximum of each run):
 
@@ -106,7 +120,7 @@ Two changes followed, both in [`sam_plat/segment.py`](../sam_plat/segment.py):
    threshold, or a box a person draws, encodes the extra window the first time it is asked for. Masks cannot change (an unencoded
    window has no box to decode), and tests check it. [`experiments/encode_savings.py`](../experiments/encode_savings.py), with the registered models on the
    first 12 held-out xBD images (dense city scenes, not a random sample): 33 of 48 windows encoded (69 %), and 6 of 12 images skipped at least one;
-   **2.86 s to 2.01 s per image (1.42x)**. An image with buildings in every window gains nothing, and a sparse rural one gains most.
+   **2.86 s to 2.01 s per image (1.42x)**. An image with buildings in every window gains nothing, and a sparse rural one gains most. (With the old finder; see the top of this section for the current one.)
 2. **An opt-in fp16 encoder** (`--encoder-precision fp16`, or `SAM_ENCODER_PRECISION=fp16`): the vision encoder only, in half precision on mps or cuda; the
    decoder we trained stays fp32. On the same 12 images: **1.72 s per image (1.66x with lazy windows)**, 731 buildings, the same number found,
    mask IoU against fp32 averaging 0.9993 (5th percentile 0.997, worst 0.993). It is **off by default**: it is a numerics change, the check is on one

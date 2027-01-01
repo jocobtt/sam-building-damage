@@ -3,6 +3,9 @@ import type { DamageView, Tool } from "./types";
 export const LEVELS = ["No damage", "Minor", "Major", "Destroyed"];
 export const COLORS = ["#2fbf71", "#f2d43d", "#f28c28", "#e03131"];
 
+/** "No damage", but the model was not sure: the overlay's colour for it (CHECK_COLOR in sam_plat/assess.py). */
+export const CHECK_COLOR = "#aede5a";
+
 export const TOOL_HELP: Record<Tool, string> = {
   look: "Choose Add or Remove to correct what the finder got wrong.",
   add: "Drag a box around a building it missed. SAM draws the outline.",

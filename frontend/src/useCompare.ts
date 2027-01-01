@@ -140,7 +140,7 @@ export function useCompare(threshold: number, onError: (text: string) => void) {
       try {
         const state = await call(target.id);
         if (latest.current?.id !== target.id) return null;
-        setResult((r) => (r && r.id === target.id ? { ...r, levels: state.levels, change: state.change, corrected: state.corrected, can_undo: state.can_undo } : r));
+        setResult((r) => (r && r.id === target.id ? { ...r, levels: state.levels, worth_checking: state.worth_checking, change: state.change, corrected: state.corrected, can_undo: state.can_undo } : r));
         setReviewed(false);
         if (repaint && state.hit !== false) setVersion((v) => v + 1);
         return state;
@@ -186,10 +186,12 @@ export function useCompare(threshold: number, onError: (text: string) => void) {
     }
   }, [act]);
 
+  // Show the after image as it was graded. The overlay is drawn on the moved image, so the uploaded one would not match it.
+  const afterPreview = result?.alignment?.moved ? api.alignedAfterUrl(result.id) : sides.after?.preview ?? null;
   const overlayUrl = result ? api.overlayUrl(result.id, view, onlyDamaged, version) : null;
 
   return {
-    sides, ready: !!ready, result, busy, view, onlyDamaged, gradeLevel, note, reviewed, reviewNote, pair, overlayUrl,
+    sides, ready: !!ready, result, busy, view, onlyDamaged, gradeLevel, note, reviewed, reviewNote, pair, overlayUrl, afterPreview,
     uploadSide, pickPair, dispatch, setView, setOnlyDamaged, chooseGrade: choose, gradeAt, undo, review,
   };
 }

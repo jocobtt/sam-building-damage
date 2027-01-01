@@ -62,13 +62,13 @@ train-k8s: ## the same pipeline in cluster pods (CPU)
 train-detector-local: ## train the building detector that supplies SAM's boxes, on the Mac (configs/detector.yaml)
 	uv run python run.py detector --stack $(STACK_LOCAL)
 
-train-damage-local: ## train the building damage classifier on xBD pairs (configs/damage-xbd-context-e4.yaml; see docs/manual.md)
-	uv run python run.py damage --stack $(STACK_LOCAL) --config configs/damage-xbd-context-e4.yaml
+train-damage-local: ## train the building damage classifier on xBD pairs (configs/damage-xbd-events.yaml; prepare the crops first, see docs/manual.md)
+	uv run python run.py damage --stack $(STACK_LOCAL) --config configs/damage-xbd-events.yaml
 
 DETECTOR ?= building-detector-whu
-DETECTOR_XBD ?= building-detector-xbd-more
+DETECTOR_XBD ?= building-detector-xbd-outlines
 DECODER_XBD ?= sam-buildings-xbd
-DAMAGE ?= building-damage-xbd-context-e4
+DAMAGE ?= building-damage-xbd-events
 STRUCTURAL ?= building-damage-structural
 DECODER  ?= sam-buildings-whu
 PORT ?= 8000

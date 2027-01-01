@@ -35,7 +35,7 @@ def test_the_licence_is_declared_and_shipped():
 def test_every_model_the_app_serves_has_a_card():
     cards = (ROOT / "docs" / "model-cards.md").read_text()
     app = (ROOT / "infra" / "app" / "app.yaml").read_text() + (ROOT / "Makefile").read_text()
-    served = set(re.findall(r"\b(?:building-detector-xbd-more|sam-buildings-xbd|sam-buildings-whu|building-damage-xbd-context-e4|building-damage-structural)\b", app))
+    served = set(re.findall(r"\b(?:building-detector-xbd-outlines|building-detector-xbd-more|sam-buildings-xbd|sam-buildings-whu|building-damage-xbd-context-e4|building-damage-xbd-events|building-damage-structural)\b", app))
     assert served and all(f"`{name}`" in cards for name in served)
 
 

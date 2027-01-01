@@ -1,0 +1,20 @@
+# The damage classifier on 19 disasters instead of 10, with one crop per building (touching ones apart), cut from the finder's own boxes.
+# Three more changes from configs/damage-xbd-context-e4.yaml, chosen on disasters left out of training (docs/evaluation.md, section 9):
+# the finder's false alarms are a fifth class while training, the two dates vary in light and position, and "no damage" is
+# favoured when predicting, because training shows the rare levels far more often than they occur. Prepare the data, then train:
+#   uv run python experiments/prepare_xbd_buildings.py
+#   uv run python run.py damage --stack sam-local --config configs/damage-xbd-events.yaml
+# This model has seen every xBD disaster. damage-xbd-events-a and -b each leave some out, to measure what it does on a new one.
+model:
+  name: building-damage-xbd-events
+parameters:
+  dataset_name: .local/datasets/xbd-buildings
+  val_split: validation
+  precut: true
+  max_per_class: 5000
+  epochs: 4
+  learning_rate: 3.0e-4
+  crop_size: 96
+  context: 2.5
+  varied: true
+  undamaged_bias: 2.0

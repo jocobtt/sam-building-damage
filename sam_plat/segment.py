@@ -1,25 +1,33 @@
 """Find buildings in an image: the detector proposes boxes, SAM turns each box into a mask.
 
 No ZenML or web imports; sam_plat/web.py loads the registered weights and serves this.
-Training tiles were 512 px squares, so a larger image is cut into 512 px windows (the last
-window in each direction is shifted back to stay full size, which makes neighbours overlap).
-Each window is detected once. SAM's image encoder, which is nearly all of the compute, runs on a
-window only when a confidence threshold needs a box inside it, and once: an empty window is never
-encoded, and moving the threshold afterwards reuses what is cached and reruns only the light decoder.
+
+Both models learned from tiles, so a larger image is looked at through windows the size of those tiles. The windows overlap,
+because a building on the edge of one is seen cut in half: a cut box is dropped when another window sees that building
+whole (`merge`), and SAM outlines each building in a window that holds all of it (`home_windows`).
+Finding boxes is quick. SAM's image encoder is nearly all of the compute, so it runs only on the windows a confidence
+threshold needs, once each; moving the threshold afterwards mostly reruns SAM's light decoder.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterator, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import numpy as np
 
 from sam_plat import telemetry
 
+WINDOWING = "overlap1-views4"  # change it when the same weights would return different buildings: saved scores are keyed on it
 TILE = 512  # the side of the tiles the models were trained on
 MAX_SIDE = 4096  # longest side accepted
 MAX_TILES = 64
 FLOOR = 0.05  # lowest confidence kept; thresholds below it have nothing to show
 DUPLICATE_IOU = 0.5  # boxes this alike from overlapping windows are one building
+COVERED = 0.5  # a box cut by a window's edge is dropped if this share of it lies in a building seen whole
+EDGE = 3  # pixels: a box this close to a window's edge is taken to be cut by it
+VIEWS = ((False, False, False), (False, True, False), (False, False, True), (True, False, True))  # how the finder looks at an image: as (transposed, mirrored, upside down)
+VOTED_DOWN = 0.04  # looks never agree fully, so an averaged score is lower: at this much less confidence, four looks are as often right as one
+UNSEEN = 0.1  # a view scoring a building under this did not see it
+MARGIN = 16  # pixels of surroundings SAM should have around a building, where a window allows it
 
 
 def window_starts(length: int, tile: int = TILE) -> List[int]:
@@ -39,16 +47,144 @@ def windows(width: int, height: int, tile: int = TILE) -> List[Tuple[int, int, i
     ]
 
 
-def drop_duplicates(boxes: np.ndarray, scores: np.ndarray, iou: float = DUPLICATE_IOU) -> np.ndarray:
-    """Indices to keep: the most confident of any group of boxes overlapping above `iou`."""
+def overlapping_windows(width: int, height: int, tile: int = TILE) -> List[Tuple[int, int, int, int]]:
+    """Evenly spaced windows that overlap their neighbours by at least a quarter of their side."""
+
+    def starts(length: int) -> List[int]:
+        if length <= tile:
+            return [0]
+        overlap = tile // 4
+        count = -(-(length - overlap) // (tile - overlap))
+        return [round(k * (length - tile) / (count - 1)) for k in range(count)]
+
+    return [(x, y, min(x + tile, width), min(y + tile, height)) for y in starts(height) for x in starts(width)]
+
+
+def neighbours(boxes: np.ndarray, iou: float = DUPLICATE_IOU) -> Callable[[int], Tuple[np.ndarray, np.ndarray]]:
+    """A function giving, for box i, the indices (ascending, i among them) of the boxes overlapping it by at least `iou`, and by how much.
+
+    A large image has tens of thousands of boxes, too many to compare each with every other. Boxes this alike start within
+    (1 - iou) / iou of a side of each other, so only the ones that do are compared.
+    """
     from sam_plat.detection import box_iou
 
+    by_top = np.argsort(boxes[:, 1], kind="stable")
+    tops = boxes[by_top, 1]
+
+    def of(i: int) -> Tuple[np.ndarray, np.ndarray]:
+        x0, y0, x1, y1 = boxes[i]
+        dx, dy = (1 - iou) / iou * (x1 - x0) + 1e-3, (1 - iou) / iou * (y1 - y0) + 1e-3
+        near = by_top[np.searchsorted(tops, y0 - dy) : np.searchsorted(tops, y0 + dy, side="right")]
+        near = np.sort(near[np.abs(boxes[near, 0] - x0) <= dx])
+        overlap = box_iou(boxes[i : i + 1], boxes[near])[0]
+        return near[overlap >= iou], overlap[overlap >= iou]
+
+    return of
+
+
+def drop_duplicates(boxes: np.ndarray, scores: np.ndarray, iou: float = DUPLICATE_IOU) -> np.ndarray:
+    """Indices to keep: the most confident of any group of boxes overlapping above `iou`."""
+    alike, kept = neighbours(boxes, iou), np.zeros(len(boxes), dtype=bool)
+    for i in np.argsort(-scores, kind="stable"):
+        kept[i] = not kept[alike(i)[0]].any()
+    return np.flatnonzero(kept)
+
+
+def cut_by_edge(boxes: np.ndarray, frame: Tuple[int, int, int, int], width: int, height: int) -> np.ndarray:
+    """Which boxes (in image pixels) reach an edge of their window that is not also an edge of the image."""
+    x0, y0, x1, y1 = frame
+    return (
+        ((boxes[:, 0] < x0 + EDGE) & (x0 > 0)) | ((boxes[:, 1] < y0 + EDGE) & (y0 > 0))
+        | ((boxes[:, 2] > x1 - EDGE) & (x1 < width)) | ((boxes[:, 3] > y1 - EDGE) & (y1 < height))
+    )  # fmt: skip
+
+
+def merge(boxes: np.ndarray, scores: np.ndarray, cut: np.ndarray) -> np.ndarray:
+    """Indices to keep of the boxes from overlapping windows: one per building, seen whole if any window did.
+
+    A cut box survives only where no whole one covers it, which is how a building wider than the overlap is still reported.
+    """
+    whole, part = np.flatnonzero(~cut), np.flatnonzero(cut)
+    kept = whole[drop_duplicates(boxes[whole], scores[whole])] if len(whole) else whole
+    if len(part) and len(kept):
+        b = boxes[kept]
+
+        def covered(box: np.ndarray) -> float:
+            inside = np.prod(np.clip(np.minimum(box[2:], b[:, 2:]) - np.maximum(box[:2], b[:, :2]), 0, None), axis=-1)
+            return inside.max() / max(np.prod(box[2:] - box[:2]), 1e-9)
+
+        part = part[[covered(boxes[i]) < COVERED for i in part]]
+    if len(part):
+        part = part[drop_duplicates(boxes[part], scores[part])]
+    return np.sort(np.concatenate([kept, part])).astype(int)
+
+
+def confidence(metadata: Dict[str, Any], default: float) -> float:
+    """The confidence to show buildings from: the one the finder's training recommends, which was measured with a single look at each tile."""
+    recommended = float(metadata.get("confidence_threshold") or default)
+    return round(recommended - VOTED_DOWN, 3) if len(VIEWS) > 1 else recommended
+
+
+def turned(image: Any, view: Tuple[bool, bool, bool]) -> Any:
+    from PIL import Image
+
+    for wanted, how in zip(view, (Image.Transpose.TRANSPOSE, Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM)):
+        image = image.transpose(how) if wanted else image
+    return image
+
+
+def turned_back(boxes: np.ndarray, view: Tuple[bool, bool, bool], width: int, height: int) -> np.ndarray:
+    """Boxes found in `turned(image, view)` in the pixels of the image itself, which is `width` x `height`."""
+    transposed, mirrored, flipped = view
+    if transposed:
+        width, height = height, width
+    if flipped:
+        boxes = np.stack([boxes[:, 0], height - boxes[:, 3], boxes[:, 2], height - boxes[:, 1]], axis=1)
+    if mirrored:
+        boxes = np.stack([width - boxes[:, 2], boxes[:, 1], width - boxes[:, 0], boxes[:, 3]], axis=1)
+    return boxes[:, [1, 0, 3, 2]] if transposed else boxes
+
+
+def vote(views: List[Tuple[np.ndarray, np.ndarray]]) -> Tuple[np.ndarray, np.ndarray]:
+    """One (boxes, scores) from several looks at the same image: matching boxes are averaged, and so are their scores.
+
+    A look that did not see a building counts as a score of 0, so what only one look saw drops down and what they agree on stays.
+    """
+    boxes, scores = np.concatenate([b for b, _ in views]), np.concatenate([s for _, s in views])
+    view = np.concatenate([np.full(len(s), k) for k, (_, s) in enumerate(views)])
     order = np.argsort(-scores, kind="stable")
-    keep: List[int] = []
-    for i in order:
-        if not keep or box_iou(boxes[i : i + 1], boxes[keep]).max() < iou:
-            keep.append(int(i))
-    return np.array(sorted(keep), dtype=int)
+    order = order[scores[order] >= UNSEEN]
+    boxes, scores, view = boxes[order], scores[order], view[order]
+    alike, free = neighbours(boxes), np.ones(len(boxes), dtype=bool)
+    out: List[Tuple[np.ndarray, float]] = []
+    for i in range(len(boxes)):
+        if not free[i]:
+            continue
+        group = [i]
+        near, overlap = alike(i)
+        for other in set(range(len(views))) - {int(view[i])}:
+            its = free[near] & (view[near] == other)
+            if its.any():
+                group.append(int(near[its][overlap[its].argmax()]))
+        free[group] = False
+        out.append((np.average(boxes[group], axis=0, weights=scores[group]), float(scores[group].sum() / len(views))))
+    out = sorted((o for o in out if o[1] >= FLOOR), key=lambda o: -o[1])
+    return np.array([b for b, _ in out]).reshape(-1, 4), np.array([s for _, s in out])
+
+
+def home_windows(boxes: np.ndarray, width: int, height: int) -> Tuple[List[Tuple[int, int, int, int]], np.ndarray]:
+    """SAM's windows, and for each box the one to outline it in: a window that holds it with room to spare.
+
+    The plain grid comes first and wins whenever it will do, so only buildings on its seams cost an extra encoding.
+    """
+    grid = windows(width, height)
+    frames = grid + [f for f in overlapping_windows(width, height) if f not in grid]
+    if not len(boxes):
+        return frames, np.zeros(0, dtype=int)
+    f = np.array(frames, dtype=float)
+    want = np.concatenate([boxes[:, :2] - MARGIN, boxes[:, 2:] + MARGIN], axis=1).clip(0, [width, height, width, height])
+    seen = np.prod(np.clip(np.minimum(want[:, None, 2:], f[None, :, 2:]) - np.maximum(want[:, None, :2], f[None, :, :2]), 0, None), axis=-1)
+    return frames, seen.argmax(1)  # the first of equals: the grid
 
 
 def sam_masks(model: Any, processor: Any, image: Any, embedding: Any, boxes: np.ndarray, device: str, chunk: int = 16) -> Iterator[np.ndarray]:
@@ -116,7 +252,7 @@ class Analysis:
     scores: np.ndarray  # (N,)
     window: np.ndarray  # (N,) index into `windows`
     windows: List[Tuple[int, int, int, int]]
-    embeddings: List[Any] = field(repr=False)
+    embeddings: List[Any] = field(repr=False)  # one per window, None until it is needed
     georef: Any = None  # sam_plat.vector.Georef of a GeoTIFF, set by the caller
     encode: Optional[Callable[[int], Any]] = field(default=None, repr=False)  # window index -> its embedding; set by Segmenter.analyze
 
@@ -124,33 +260,49 @@ class Analysis:
         return int((self.scores >= threshold).sum())
 
 
+def look(detector: Any, image: Any) -> Tuple[np.ndarray, np.ndarray]:
+    """The detector's (boxes, scores) from one look at a whole RGB image, with the copies the overlapping windows make of one building merged."""
+    from sam_plat import detection
+
+    width, height = image.size
+    frames = overlapping_windows(width, height, detection.window_side(detector))
+    pixels = np.asarray(image)
+    found = detection.predict_boxes(detector, [pixels[y0:y1, x0:x1] for x0, y0, x1, y1 in frames])
+    boxes, scores, cut = [], [], []
+    for frame, (b, s) in zip(frames, found):
+        b, s = b[s >= FLOOR] + [frame[0], frame[1], frame[0], frame[1]], s[s >= FLOOR]
+        boxes.append(b)
+        scores.append(s)
+        cut.append(cut_by_edge(b, frame, width, height))
+    boxes, scores = np.concatenate(boxes), np.concatenate(scores)
+    if len(frames) > 1:
+        keep = merge(boxes, scores, np.concatenate(cut))
+        boxes, scores = boxes[keep], scores[keep]
+    return boxes, scores
+
+
 def detect(detector: Any, image: Any) -> Tuple[List[Tuple[int, int, int, int]], np.ndarray, np.ndarray, np.ndarray]:
     """The detector's boxes over a whole image: (windows, boxes, scores, window of each box).
 
-    Boxes are in the image's pixels, every one scoring at least FLOOR, with the copies the overlapping
-    windows make of one building dropped. This is the one place detection happens, so the app and
+    The detector looks at the image in each of VIEWS and the looks vote, because which way a building faces should not matter and
+    a single look is less sure of what it sees than it could be. Boxes are in the image's pixels, every one scoring at least FLOOR.
+    The windows returned are SAM's (`home_windows`), not the detector's. This is the one place detection happens, so the app and
     anything that measures it (see monitoring.py) see the same thing.
     """
-    from sam_plat import detection
-
     image = image.convert("RGB")
     width, height = image.size
     if max(width, height) > MAX_SIDE:
         raise ValueError(f"image is {width}x{height}; the longest side is limited to {MAX_SIDE}px")
-    frames = windows(width, height)
-    if len(frames) > MAX_TILES:
-        raise ValueError(f"image needs {len(frames)} windows of {TILE}px; the limit is {MAX_TILES}")
+    if len(windows(width, height)) > MAX_TILES:
+        raise ValueError(f"image needs {len(windows(width, height))} windows of {TILE}px; the limit is {MAX_TILES}")
 
-    found = detection.predict_boxes(detector, [np.asarray(image.crop(frame)) for frame in frames])
-    boxes, scores, owner = [], [], []
-    for n, (frame, (b, s)) in enumerate(zip(frames, found)):
-        keep = s >= FLOOR
-        boxes.append(b[keep] + [frame[0], frame[1], frame[0], frame[1]])
-        scores.append(s[keep])
-        owner.append(np.full(int(keep.sum()), n))
-    boxes, scores, owner = np.concatenate(boxes), np.concatenate(scores), np.concatenate(owner)
-    keep = drop_duplicates(boxes, scores) if len(frames) > 1 and len(boxes) else np.arange(len(boxes))
-    return frames, boxes[keep], scores[keep], owner[keep]
+    looks = []
+    for view in VIEWS:
+        boxes, scores = look(detector, turned(image, view))
+        looks.append((turned_back(boxes, view, width, height), scores))
+    boxes, scores = vote(looks) if len(looks) > 1 else looks[0]
+    frames, home = home_windows(boxes, width, height)
+    return frames, boxes, scores, home
 
 
 class Segmenter:
@@ -272,6 +424,7 @@ class Segmenter:
         wx0, wy0, wx1, wy1 = analysis.windows[n]
         local = np.array([[max(x0, wx0) - wx0, max(y0, wy0) - wy0, min(x1, wx1) - wx0, min(y1, wy1) - wy0]], dtype=np.float32)
         crop = analysis.image.crop(analysis.windows[n])
+        self.ensure(analysis, [n])
         mask = next(sam_masks(self.sam, self.processor, crop, analysis.embeddings[n], local, self.device))[0]
         cut = crop_to_content(mask)
         if cut is None:

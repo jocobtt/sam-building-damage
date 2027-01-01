@@ -49,7 +49,7 @@ def served() -> List[Dict[str, str]]:
 def export() -> None:
     from zenml.client import Client
 
-    from sam_plat import detection, modeling, monitoring
+    from sam_plat import detection, modeling, monitoring, segment
 
     client = Client()
     if not client.zen_store.is_local_store():
@@ -73,7 +73,7 @@ def export() -> None:
 
         if item["role"] == "detector":
             config = yaml.safe_load((ROOT / "configs" / "monitor.yaml").read_text())["parameters"]
-            threshold = float(metadata.get("confidence_threshold") or 0.5)
+            threshold = segment.confidence(metadata, 0.5)
             model = detection.load_detector(weights).to(modeling.pick_device("auto"))
             rows = monitoring.reference_rows(
                 model, config["dataset_name"], config.get("split", "validation"), config.get("image_column", "image"),

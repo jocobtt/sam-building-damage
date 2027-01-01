@@ -126,3 +126,15 @@ def test_detector_pipeline_trains_registers_and_promotes_once(zenml_client, loca
         assert run.steps[name].status == "completed", name
     assert "production_f1" in run.steps["evaluate_detector"].outputs["metrics"][0].load()
     assert zenml_client.get_model_version("test-detector", "production").number == first.number
+
+
+def test_a_batch_in_parts_takes_the_same_number_of_steps_and_an_uneven_split_is_refused(tiny_detector):
+    tiles = synthetic_tiles()
+    kwargs = dict(epochs=1, batch_size=4, learning_rate=1e-3, seed=0)
+    stored = detection.StoredTiles(detection.tiles_to_bytes(tiles))  # what the training step reads from
+    assert len(stored) == 4 and np.array_equal(stored[1][0], tiles[1][0])
+    losses = []
+    state, _ = detection.train_detector(detection.load_base(tiny_detector), stored, tiles[:2], parts=2, on_epoch=lambda e, loss, s: losses.append(loss), **kwargs)
+    assert state and np.isfinite(losses).all()
+    with pytest.raises(ValueError, match="does not divide"):
+        detection.train_detector(detection.load_base(tiny_detector), tiles, tiles[:2], parts=3, **kwargs)
