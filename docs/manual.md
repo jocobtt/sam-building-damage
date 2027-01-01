@@ -614,7 +614,13 @@ weights). `make app-damage` serves `building-detector-xbd-outlines`. Results: [e
 **Four looks and "worth checking".** The finder looks at every image as it is, mirrored, upside down and turned a quarter, and averages what it sees (`segment.VIEWS`), about a second more per 1024 px image on the Mac. Averaging
 lowers scores, so the app starts from 0.04 less than the confidence stored with a finder (`segment.confidence`). In the before/after mode, a building graded "no damage" with at least a 25% chance of some
 (`damage.WORTH_CHECKING`) is drawn yellow-green, counted as "Worth checking" and carries `worth_checking` in the GeoJSON; its grade does not change, and grading it by hand settles it. Results:
-[evaluation.md](evaluation.md), section 10. As with the windows above, detections differ slightly for every finder: run `make promote-models` before deploying a new app image, and expect a one-off shift in the drift report.
+[evaluation.md](evaluation.md), section 10.
+
+**Where to look first.** The before/after mode lists every building, the ones the classifier thinks most likely to be damaged first (by the chance of any damage, so a sure "minor" comes before an unsure "destroyed"). Click one to zoom in on it; click it again
+or press Escape to zoom out. Grading by hand works while zoomed and does not reorder the list. The GeoJSON carries `rank`. The list follows the overall grade, so the roofs-and-walls view has none, and in floods it ranks by the water nearby. On two
+unseen hurricanes, seeing 80% of an image's damage took 54% and 62% of its list, against 75% and 80% in no order ([evaluation.md](evaluation.md), section 16): it saves work, and stopping early misses damage.
+
+As with the windows above, detections differ slightly for every finder: run `make promote-models` before deploying a new app image, and expect a one-off shift in the drift report.
 
 A finder on many tiles needs memory: `parts: 2` in a detector config works through each batch in halves (`configs/detector-xbd-events-a.yaml`).
 

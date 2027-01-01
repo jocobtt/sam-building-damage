@@ -32,6 +32,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; pa
 .view img.layer { display: block; max-width: 100%; max-height: 78vh; width: auto; height: auto; }
 .view .before, .view .mask, .view .boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .boxes rect { fill: none; stroke: #ffe14d; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.boxes.focus rect { stroke: #00d1ff; stroke-width: 1; }
 .busy { position: absolute; inset: 0; display: none; place-items: center; background: rgba(15, 16, 17, .72); color: #fff; font-size: 16px; }
 .stage.working .busy { display: grid; }
 .busy i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #ffffff55; border-top-color: #fff; animation: spin .8s linear infinite; display: block; margin: 0 auto 10px; }
@@ -100,6 +101,14 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 .lvl .pct { color: var(--muted); font-size: 13px; width: 46px; text-align: right; }
 .lvl .bar { grid-column: 2 / -1; height: 4px; background: var(--bg); border-radius: 2px; overflow: hidden; margin-top: -2px; }
 .lvl .bar b { display: block; height: 100%; }
+
+.ranked { list-style: none; margin: 0; padding: 2px; max-height: 260px; overflow-y: auto; }
+.ranked button { display: grid; grid-template-columns: 34px 14px auto 1fr; align-items: center; gap: 8px; width: 100%; border: 0; background: none; border-radius: 6px; padding: 4px 6px; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums; }
+.ranked button:hover { background: var(--bg); }
+.ranked button[aria-pressed="true"] { background: var(--bg); box-shadow: inset 0 0 0 2px var(--focus); }
+.ranked i { width: 14px; height: 14px; border-radius: 3px; }
+.ranked .pct { color: var(--muted); font-size: 13px; text-align: right; }
+.ranked .muted { text-align: right; }
 
 .palette { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
 .palette button { display: flex; align-items: center; gap: 8px; border: 2px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 8px; cursor: pointer; text-align: left; }

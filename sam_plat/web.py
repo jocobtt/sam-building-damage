@@ -548,7 +548,7 @@ def create_app(
         pair_of[key] = pair
         while len(assessments) > KEEP_IMAGES:
             pair_of.pop(assessments.popitem(last=False)[0], None)
-        return {"id": key, "seconds": round(time.time() - start, 2), "threshold": threshold, **grade_state(result), "buildings": result.buildings(),
+        return {"id": key, "seconds": round(time.time() - start, 2), "threshold": threshold, **grade_state(result),
                 "added": [[int(v) for v in result.after[j].box] for j in result.comparison.added]}  # fmt: skip
 
     def held(key: str) -> Any:
@@ -557,7 +557,7 @@ def create_app(
         return assessments[key]
 
     def grade_state(result: Any) -> Dict[str, Any]:
-        return {**result.counts(), "corrected": result.corrected, "can_undo": bool(result.corrections.history)}
+        return {**result.counts(), "corrected": result.corrected, "can_undo": bool(result.corrections.history), "buildings": result.buildings()}
 
     class Grade(BaseModel):
         x: float
@@ -777,7 +777,7 @@ def main() -> None:
     parser.add_argument("--no-monitor", action="store_true", help="don't log anything about uploaded images")
     parser.add_argument("--queue", default=os.environ.get("SAM_QUEUE_URL"), help="take analysis jobs from this queue, one at a time, beside the browser: redis://host:port/db (the gateway, sam_plat/gateway.py, is where jobs are submitted), or memory:// for a queue inside this process, which also serves the job routes (docs/jobs.md)")
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--encoder-precision", choices=("fp32", "fp16"), default=os.environ.get("SAM_ENCODER_PRECISION", "fp32"), help="fp16 runs SAM's image encoder in half precision on an accelerator: about 1.2x faster and half the memory on an Apple GPU, with masks that differ by under 1 % (docs/operations.md). Off by default")
+    parser.add_argument("--encoder-precision", choices=("fp32", "fp16"), default=os.environ.get("SAM_ENCODER_PRECISION", "fp32"), help="fp16 runs SAM's image encoder in half precision on an accelerator: about 1.2x faster and half the memory on an Apple GPU, with masks that differ by under 1 %% (docs/operations.md). Off by default")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 inside a container; the app has no login, never expose it)")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--log-format", choices=("text", "json"), default=os.environ.get("SAM_LOG_FORMAT", "text"), help="text for people, json (one object per line) for a log collector")

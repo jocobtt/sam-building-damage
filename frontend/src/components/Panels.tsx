@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { api } from "../api";
 import { CHECK_COLOR, COLORS, LEVELS, TOOL_HELP, VIEW_HELP } from "../constants";
-import type { Alignment, Change, Counts, DamageView, Info, Mode, Note, Shown, Side, Tool } from "../types";
+import type { Alignment, Building, Change, Counts, DamageView, Info, Mode, Note, Shown, Side, Tool } from "../types";
 
 export function Panel({ title, children, id }: { title?: string; children: ReactNode; id?: string }) {
   return (
@@ -209,6 +209,31 @@ export function DamagePanel({ counts, view, change, worthChecking, alignment }: 
           : "No buildings found in the before image at this confidence."}
       </p>
       {lined && <p className="muted tight top" role="status">{lined}</p>}
+    </Panel>
+  );
+}
+
+/** Every building, the most likely to be damaged first: somewhere to start, for a person who cannot look at them all. */
+export function RankedPanel({ buildings, focus, onPick }: { buildings: Building[]; focus: Building | null; onPick: (b: Building | null) => void }) {
+  if (!buildings.length) return null;
+  return (
+    <Panel title="Where to look first">
+      <p className="muted help">Most likely damaged first. Click one to zoom in on it, and again to zoom out. Damaged buildings can be far down the list.</p>
+      <ol className="ranked" aria-label="Buildings, most likely damaged first">
+        {buildings.map((b) => (
+          <li key={b.box.join()}>
+            <button type="button" aria-pressed={b === focus} onClick={(e) => {
+                if (e.detail) e.currentTarget.blur(); // a mouse click: leave Space free to show the original
+                onPick(b === focus ? null : b);
+              }}>
+              <span className="pct">{b.rank}</span>
+              <i style={{ background: b.worth_checking ? CHECK_COLOR : COLORS[b.level] }} />
+              <span>{LEVELS[b.level]}</span>
+              <span className="muted">{b.by_hand ? "set by hand" : b.worth_checking ? "worth checking" : ""}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
     </Panel>
   );
 }

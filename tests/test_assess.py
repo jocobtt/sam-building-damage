@@ -174,3 +174,22 @@ def test_an_unsure_no_damage_is_marked_until_a_person_settles_it_and_no_grade_ch
     result.corrections.set((0, 0, 20, 20), 0)  # "I looked: no damage"
     assert not result.worth_checking.any() and result.counts()["worth_checking"] == 0
     assert tuple(result.overlay()[5, 5, :3]) == assess.LEVEL_COLORS[0]
+
+
+def test_buildings_are_ranked_by_their_chance_of_any_damage_and_a_regrade_keeps_the_order(monkeypatch):
+    before = [square(0, 0), square(40, 0), square(80, 0)]
+    proba = np.array([[0.7, 0.1, 0.1, 0.1], [0.4, 0.0, 0.0, 0.6], [0.1, 0.8, 0.1, 0.0]])  # the surest damage is the minor one
+    monkeypatch.setattr("sam_plat.damage.predict_proba", lambda model, crops: proba)
+    monkeypatch.setattr("sam_plat.damage.crop_pair", lambda b, a, box, crop, **kw: np.zeros((2, 16, 16, 3), dtype=np.uint8))
+    first, second = analysis(), analysis()
+    result = assess.assess(first, second, 0.5, FakeClassifier(), lambda a, t: before if a is first else [square(95, 55)])
+
+    assert result.ranks.tolist() == [3, 2, 1]
+    result.corrections.set(before[2].box, 0)
+    assert [b["rank"] for b in result.buildings()] == [3, 2, 1]
+    assert [b["by_hand"] for b in result.buildings()] == [False, False, True]
+    assert [f["properties"]["rank"] for f in result.geojson()["features"]] == [3, 2, 1, None]  # the last is new in the after image
+
+
+def test_nothing_to_rank_is_no_error():
+    assert assess.assess(analysis(), analysis(), 0.5, FakeClassifier(), lambda a, t: []).ranks.tolist() == []

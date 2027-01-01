@@ -19,6 +19,7 @@ interface Props {
   onFiles: (files: File[]) => void;
   onPoint: (x: number, y: number) => void; // a click, in image pixels (remove a building, grade one)
   onBox: (box: Box) => void; // a dragged box, in image pixels (add a building)
+  focus?: Box | null; // a building to zoom in on and outline
   children?: ReactNode; // sits under the image (the before/after wipe)
 }
 
@@ -26,6 +27,13 @@ interface Drag {
   start: [number, number];
   client: [number, number];
   now: [number, number];
+}
+
+/** Zoom that keeps a building where it is in the picture, so nothing outside the image can show. */
+export function zoomOn([x0, y0, x1, y1]: Box, { width, height }: { width: number; height: number }) {
+  const share = Math.max((x1 - x0) / width, (y1 - y0) / height, 0.001); // of the picture, before zooming
+  const scale = Math.min(5, Math.max(1, 0.25 / share));
+  return { transform: `scale(${scale})`, transformOrigin: `${(50 * (x0 + x1)) / width}% ${(50 * (y0 + y1)) / height}%` };
 }
 
 const round = (v: number) => Math.round(v * 10) / 10;
@@ -112,7 +120,7 @@ export function Stage(p: Props) {
           </button>
         )}
         {p.photo && (
-          <div className="view">
+          <div className="view" data-testid="view" style={p.focus && p.size ? zoomOn(p.focus, p.size) : undefined}>
             <img ref={photo} className="layer" src={p.photo} alt="The uploaded image" />
             {compare && (
               <img className="before" src={p.before!} alt="The before image" aria-hidden="true" style={{ clipPath: `inset(0 ${100 - p.wipe}% 0 0)` }} />
@@ -131,6 +139,11 @@ export function Stage(p: Props) {
                 {p.boxes.map((d, i) => (
                   <rect key={i} x={d.box[0]} y={d.box[1]} width={d.box[2] - d.box[0]} height={d.box[3] - d.box[1]} />
                 ))}
+              </svg>
+            )}
+            {p.size && p.focus && (
+              <svg className="boxes focus" data-testid="focus" viewBox={`0 0 ${p.size.width} ${p.size.height}`} preserveAspectRatio="none" aria-hidden="true">
+                <rect x={p.focus[0] - 3} y={p.focus[1] - 3} width={p.focus[2] - p.focus[0] + 6} height={p.focus[3] - p.focus[1] + 6} />
               </svg>
             )}
             {p.drawMode !== "none" && (
