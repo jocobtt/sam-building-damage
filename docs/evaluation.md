@@ -434,7 +434,41 @@ is worth asking for if Satlas beats DINOv2 by 0.01 in three quarters.
   difference, but this test cannot tell. Each network was also read one way only (its own pooled output), and DINOv3 might do better read otherwise or trained whole.
 - **Water is still the weak spot.** Every network scored 0.61 to 0.75 on the Nepal flood and the Sunda tsunami. No hurricane was among the disasters left out, so this says little about Ida.
 
-## 16. Smaller lessons
+## 16. Averaging three trainings ranks better, and flags less
+
+*Expected:* that averaging would take the luck out of which training is served (section 14), for no labels and no retraining.
+
+**The test** (`experiments/average_trainings.py`). The served recipe's three trainings, which differ only in their seed, and the average of their probabilities. Scored on 5,229 buildings of Hurricane Delta and 2,257 of Laura, which none of
+the three saw. Delta's held-out areas had been looked at too often to decide anything. The average is compared with the mean of the three, because the served one alone was already known to be the weakest on Delta.
+
+The rule, written first, had three parts: rank better on both storms, by 0.01 AUROC on average; in each storm, lose at most 1 point of the damaged buildings called damaged and add at most 1 point of false alarms; lose at most 1 point on xBD.
+
+| | Delta: mean of three | average | Laura: mean of three | average | rule |
+|---|---|---|---|---|---|
+| ranking (AUROC) | 0.852 | **0.865**, +0.013 (+0.011 to +0.014) | 0.799 | **0.810**, +0.011 (+0.010 to +0.013) | passes |
+| damaged buildings called damaged | 0.318 | 0.306, -0.012 | 0.448 | 0.428, -0.020 | **fails** |
+| intact buildings called damaged | 0.015 | 0.010 | 0.096 | 0.080 | passes |
+
+On xBD's validation buildings accuracy and macro-F1 each rose by 0.006, which passes.
+
+- **So it is not served.** One part failed, in both storms.
+- **It is more cautious, not worse at telling them apart.** It flags fewer buildings of both kinds. That points to a shifted cut-off, which could be moved; but moving it after seeing these scores would be fitting the rule to the result.
+- **Against the served model alone, little changes where luck was not involved.** On Delta the average ranks 0.025 better. On Laura, where the served training happened to be the best of the three, 0.002.
+- **Two storms, one coast.** They struck weeks apart, and a model drew part of their labels. The ranges resample tiles and hold the three trainings fixed.
+
+**The list the page now shows uses the served model alone.** It puts one image's buildings in order, which is harder than ordering a whole storm's: images differ in how much damage they have, and pooling them lets that help. One image at a time,
+over the images with both damaged and intact buildings, seeing 80% of the damage takes:
+
+| | the list | no particular order | ranking (AUROC) |
+|---|---|---|---|
+| Delta, 333 images | **54%** of the buildings | 75% | 0.769 |
+| Laura, 242 images | **62%** | 80% | 0.801 |
+
+These images have 6 or 7 labelled buildings in the middle case, so a list of hundreds may do better or worse.
+
+*What I kept:* ranking and flagging are two products. An average can be right for a list that says where to look first, and still fail as a grader.
+
+## 17. Smaller lessons
 
 - **Memory is a deliverable.** The in-cluster app was OOM-killed at 3 and 4 GiB limits on an 8 GB VM. Measured peak for a 1024 px analysis is 3.7 GiB; the
   limit is 6 GiB on a 12 GB VM, and two concurrent analyses peaked at 2.9 GiB. A ResNet-50 run stalled twice with the memory swapped out before a smaller batch
@@ -473,6 +507,7 @@ uv run python -m experiments.score_new_disasters          # about 30 minutes the
 uv run python -m experiments.adapt_to_event --finetune    # section 14; about 25 minutes, needs section 13's crops (prepare_ebd_buildings.py)
 uv run python -m experiments.adapt_to_event --repeats     # about 6 minutes; first train configs/damage-xbd-events-repeat1.yaml and -repeat2.yaml
 uv run --with "torch==2.15.0" --with torchvision python -m experiments.compare_backbones   # section 15; needs Satlas, DINOv2 and DINOv3 (access on request) in the Hugging Face cache
+uv run python -m experiments.average_trainings           # section 16; about 2 minutes, needs section 14's tiles and trainings
 ```
 
 Sections 3 to 7 were measured before the windows overlapped, and sections 3 to 9 with one look, so rerunning them now gives slightly better figures than those printed.
