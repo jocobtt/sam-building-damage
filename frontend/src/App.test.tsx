@@ -246,6 +246,83 @@ describe("before and after", () => {
     expect(screen.queryByTestId("worth-checking")).not.toBeInTheDocument();
   });
 
+  const BUILDINGS = [
+    { box: [10, 10, 40, 40], level: 0, rank: 3, group: 3, worth_checking: false, by_hand: false },
+    { box: [60, 60, 70, 70], level: 1, rank: 1, group: 1, worth_checking: false, by_hand: false },
+    { box: [120, 120, 150, 150], level: 0, rank: 2, group: 2, worth_checking: true, by_hand: false },
+  ];
+  const rows = () => screen.getAllByRole("listitem").map((r) => r.textContent);
+
+  it("lists the buildings most likely damaged first, and zooms in on the one clicked", async () => {
+    serveCompare({ "POST /api/compare": () => json({ ...RESULT, buildings: BUILDINGS }) });
+    await openPair();
+    expect(rows()).toEqual(["1Minor", "2No damageworth checking", "3No damage"]);
+    const first = screen.getByRole("button", { name: /^1\s*Minor/ });
+    await userEvent.click(first);
+    expect(screen.getByTestId("view")).toHaveStyle({ transform: "scale(5)", transformOrigin: "32.5% 32.5%" });
+    expect(screen.getByTestId("focus").querySelector("rect")).toHaveAttribute("x", "57");
+    await userEvent.click(first);
+    expect(screen.queryByTestId("focus")).not.toBeInTheDocument();
+    await userEvent.click(first);
+    fireEvent.keyDown(document.activeElement!, { code: "Space" }); // shows the original, and does not zoom out
+    expect(document.querySelector("img.mask")).toHaveStyle({ visibility: "hidden" });
+    fireEvent.keyUp(document.activeElement!, { code: "Space" });
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("focus")).not.toBeInTheDocument();
+  });
+
+  it("gives overlapping outlines one line, zooms to all of them, and shows the grade a person set", async () => {
+    const pieces = [
+      { box: [60, 60, 100, 80], level: 0, rank: 3, group: 1, worth_checking: false, by_hand: false },
+      { box: [50, 60, 80, 90], level: 2, rank: 1, group: 1, worth_checking: false, by_hand: false },
+      { box: [10, 10, 20, 20], level: 1, rank: 2, group: 2, worth_checking: false, by_hand: false },
+    ];
+    serveCompare({
+      "POST /api/compare": () => json({ ...RESULT, buildings: pieces }),
+      "POST /api/compare/cmp1/relabel": () => json({ ...RESULT, hit: true, level: 3, predicted: 0, corrected: 1, can_undo: true, buildings: pieces.map((b) => (b.rank === 3 ? { ...b, level: 3, by_hand: true } : b)) }),
+    });
+    await openPair();
+    expect(rows()).toEqual(["1Major2 outlines", "2Minor"]);
+    await userEvent.click(screen.getByRole("button", { name: /^1\s*Major/ }));
+    const outline = screen.getByTestId("focus").querySelector("rect")!;
+    expect(["x", "y", "width", "height"].map((k) => outline.getAttribute(k))).toEqual(["47", "57", "56", "36"]);
+    await userEvent.click(screen.getByRole("button", { name: "Destroyed" }));
+    fireEvent.pointerDown(screen.getByTestId("draw-layer"), { clientX: 90, clientY: 70, button: 0, pointerId: 1 });
+    await screen.findByText("1 regraded");
+    expect(rows()[0]).toBe("1Destroyedset by hand, 2 outlines");
+    expect(screen.getByTestId("focus")).toBeInTheDocument();
+  });
+
+  it("keeps the order and the zoom when a building is regraded, and grades the one clicked while zoomed", async () => {
+    serveCompare({
+      "POST /api/compare": () => json({ ...RESULT, buildings: BUILDINGS }),
+      "POST /api/compare/cmp1/relabel": () =>
+        json({ ...RESULT, hit: true, level: 3, predicted: 1, corrected: 1, can_undo: true, buildings: BUILDINGS.map((b) => (b.rank === 1 ? { ...b, level: 3, by_hand: true } : b)) }),
+    });
+    await openPair();
+    await userEvent.click(screen.getByRole("button", { name: /^1\s*Minor/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Destroyed" }));
+    const photo = document.querySelector("img.layer")!; // as a browser reports it at 5x: larger, and partly off the stage
+    photo.getBoundingClientRect = () => ({ left: -260, top: -260, width: 1000, height: 1000, right: 740, bottom: 740, x: -260, y: -260, toJSON() {} }) as DOMRect;
+    fireEvent.pointerDown(screen.getByTestId("draw-layer"), { clientX: 65, clientY: 65, button: 0, pointerId: 1 });
+    await screen.findByText("1 regraded");
+    expect(JSON.parse(calls.find((c) => c.url.endsWith("/relabel"))!.init!.body as string)).toEqual({ x: 65, y: 65, level: 3 });
+    expect(rows()[0]).toBe("1Destroyedset by hand");
+    expect(screen.getByTestId("focus")).toBeInTheDocument();
+  });
+
+  it("has no list in the roofs-and-walls view, whose grades it does not follow", async () => {
+    serveCompare({
+      "GET /api/info": () => json({ ...PAIR, structural: "structural v1", structural_view: true }),
+      "POST /api/compare": () => json({ ...RESULT, buildings: BUILDINGS, structural: RESULT.levels }),
+    });
+    await openPair();
+    await userEvent.click(screen.getByRole("button", { name: /^1\s*Minor/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Roofs and walls" }));
+    expect(screen.queryByText("Where to look first")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("focus")).not.toBeInTheDocument();
+  });
+
   it("stops grading on Escape", async () => {
     serveCompare();
     await openPair();

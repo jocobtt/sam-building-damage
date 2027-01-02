@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { api } from "../api";
 import { CHECK_COLOR, COLORS, LEVELS, TOOL_HELP, VIEW_HELP } from "../constants";
-import type { Alignment, Change, Counts, DamageView, Info, Mode, Note, Shown, Side, Tool } from "../types";
+import type { Alignment, Change, Counts, DamageView, Entry, Info, Mode, Note, Shown, Side, Tool } from "../types";
 
 export function Panel({ title, children, id }: { title?: string; children: ReactNode; id?: string }) {
   return (
@@ -209,6 +209,35 @@ export function DamagePanel({ counts, view, change, worthChecking, alignment }: 
           : "No buildings found in the before image at this confidence."}
       </p>
       {lined && <p className="muted tight top" role="status">{lined}</p>}
+    </Panel>
+  );
+}
+
+const why = ({ shown, outlines }: Entry) =>
+  [shown.by_hand ? "set by hand" : shown.worth_checking ? "worth checking" : "", outlines > 1 ? `${outlines} outlines` : ""].filter(Boolean).join(", ");
+
+/** Every building, the most likely to be damaged first: somewhere to start, for a person who cannot look at them all. */
+export function RankedPanel({ entries, focus, onPick }: { entries: Entry[]; focus: Entry | null; onPick: (e: Entry | null) => void }) {
+  if (!entries.length) return null;
+  return (
+    <Panel title="Where to look first">
+      <p className="muted help">Most likely damaged first. Click one to zoom in on it, and again to zoom out. Damaged buildings can be far down the list.</p>
+      {entries.some((e) => e.outlines > 1) && <p className="muted help">Outlines that overlap share a line: usually one building drawn more than once, sometimes neighbours.</p>}
+      <ol className="ranked" aria-label="Buildings, most likely damaged first">
+        {entries.map((entry) => (
+          <li key={entry.box.join()}>
+            <button type="button" aria-pressed={entry === focus} onClick={(e) => {
+                if (e.detail) e.currentTarget.blur(); // a mouse click: leave Space free to show the original
+                onPick(entry === focus ? null : entry);
+              }}>
+              <span className="pct">{entry.group}</span>
+              <i style={{ background: entry.shown.worth_checking ? CHECK_COLOR : COLORS[entry.shown.level] }} />
+              <span>{LEVELS[entry.shown.level]}</span>
+              <span className="muted">{why(entry)}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
     </Panel>
   );
 }

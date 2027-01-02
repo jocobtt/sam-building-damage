@@ -1,12 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, message } from "./api";
 import { LEVELS } from "./constants";
-import type { Analysis, CompareResult, DamageView, GradeAnswer, Note, Shown, Side } from "./types";
+import type { Analysis, Building, Box, CompareResult, DamageView, Entry, GradeAnswer, Note, Shown, Side } from "./types";
 
 type Sides = { before: Shown | null; after: Shown | null };
 
 const NO_NOTE: Note = { text: "", bad: false };
 const EMPTY: Sides = { before: null, after: null };
+
+/** The list of where to look first. A line shows the grade a person set, if any, or else that of the outline most likely to be damaged. */
+export function entriesOf(buildings: Building[]): Entry[] {
+  const groups = new Map<number, Building[]>();
+  for (const b of [...buildings].sort((a, b) => a.rank - b.rank)) groups.set(b.group, [...(groups.get(b.group) ?? []), b]);
+  return [...groups].sort(([a], [b]) => a - b).map(([group, members]) => {
+    const side = (k: number, pick: (...v: number[]) => number) => pick(...members.map((m) => m.box[k]));
+    const box: Box = [side(0, Math.min), side(1, Math.min), side(2, Math.max), side(3, Math.max)];
+    return { group, box, outlines: members.length, shown: members.find((m) => m.by_hand) ?? members[0] };
+  });
+}
+
+const keyOf = (e: Entry) => e.box.join();
 
 /** Two dates of the same place: analyse both, grade each building's damage, fix grades, mark them reviewed. */
 export function useCompare(threshold: number, onError: (text: string) => void) {
@@ -21,6 +34,7 @@ export function useCompare(threshold: number, onError: (text: string) => void) {
   const [reviewNote, setReviewNote] = useState("");
   const [version, setVersion] = useState(0); // bumped when a regrade changes the overlay
   const [pair, setPair] = useState<number | null>(null);
+  const [picked, setPicked] = useState<string | null>(null); // the entry chosen from the list, by its box
 
   const held = useRef<Sides>(EMPTY); // the sides as they are now, for loads that follow one another
   const latest = useRef<CompareResult | null>(null);
@@ -44,6 +58,7 @@ export function useCompare(threshold: number, onError: (text: string) => void) {
         setReviewed(false);
         setReviewNote("");
         setNote(NO_NOTE);
+        setPicked(null);
         commit({ ...held.current, [side]: { ...analysis, preview, label } });
       } catch (error) {
         onError(message(error));
@@ -140,7 +155,7 @@ export function useCompare(threshold: number, onError: (text: string) => void) {
       try {
         const state = await call(target.id);
         if (latest.current?.id !== target.id) return null;
-        setResult((r) => (r && r.id === target.id ? { ...r, levels: state.levels, worth_checking: state.worth_checking, change: state.change, corrected: state.corrected, can_undo: state.can_undo } : r));
+        setResult((r) => (r && r.id === target.id ? { ...r, levels: state.levels, worth_checking: state.worth_checking, change: state.change, corrected: state.corrected, can_undo: state.can_undo, buildings: state.buildings ?? r.buildings } : r));
         setReviewed(false);
         if (repaint && state.hit !== false) setVersion((v) => v + 1);
         return state;
@@ -186,12 +201,17 @@ export function useCompare(threshold: number, onError: (text: string) => void) {
     }
   }, [act]);
 
+  // The list follows the overall grade, so the roofs-and-walls view has none.
+  const ranked = useMemo(() => (view === "overall" ? entriesOf(result?.buildings ?? []) : []), [result?.buildings, view]);
+  const focus = ranked.find((e) => keyOf(e) === picked) ?? null;
+  const pickBuilding = useCallback((entry: Entry | null) => setPicked(entry && keyOf(entry)), []);
+
   // Show the after image as it was graded. The overlay is drawn on the moved image, so the uploaded one would not match it.
   const afterPreview = result?.alignment?.moved ? api.alignedAfterUrl(result.id) : sides.after?.preview ?? null;
   const overlayUrl = result ? api.overlayUrl(result.id, view, onlyDamaged, version) : null;
 
   return {
-    sides, ready: !!ready, result, busy, view, onlyDamaged, gradeLevel, note, reviewed, reviewNote, pair, overlayUrl, afterPreview,
-    uploadSide, pickPair, dispatch, setView, setOnlyDamaged, chooseGrade: choose, gradeAt, undo, review,
+    sides, ready: !!ready, result, busy, view, onlyDamaged, gradeLevel, note, reviewed, reviewNote, pair, overlayUrl, afterPreview, ranked, focus,
+    uploadSide, pickPair, dispatch, setView, setOnlyDamaged, chooseGrade: choose, gradeAt, undo, review, pickBuilding,
   };
 }

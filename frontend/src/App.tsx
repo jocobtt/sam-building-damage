@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
-import { ConfidencePanel, DamagePanel, DisplayPanel, FixPanel, GradePanel, ModelsPanel, ResultsPanel, SourcePanel } from "./components/Panels";
+import { ConfidencePanel, DamagePanel, DisplayPanel, FixPanel, GradePanel, ModelsPanel, RankedPanel, ResultsPanel, SourcePanel } from "./components/Panels";
 import { Stage } from "./components/Stage";
 import type { Info, Mode, Side } from "./types";
 import { useCompare } from "./useCompare";
@@ -47,7 +47,10 @@ export default function App() {
         e.preventDefault();
         setOriginal(true);
       }
-      if (e.code === "Escape" && mode === "compare") compare.chooseGrade(null);
+      if (e.code === "Escape" && mode === "compare") {
+        compare.chooseGrade(null);
+        compare.pickBuilding(null);
+      }
     };
     const up = (e: KeyboardEvent) => e.code === "Space" && setOriginal(false);
     addEventListener("keydown", down);
@@ -56,7 +59,7 @@ export default function App() {
       removeEventListener("keydown", down);
       removeEventListener("keyup", up);
     };
-  }, [mode, compare.chooseGrade]);
+  }, [mode, compare.chooseGrade, compare.pickBuilding]);
 
   const switchMode = useCallback(
     (next: Mode) => {
@@ -114,6 +117,7 @@ export default function App() {
           hideOverlays={original}
           drawMode={isSingle ? (single.tool === "look" ? "none" : single.tool) : compare.gradeLevel !== null && result ? "grade" : "none"}
           busy={isSingle ? single.busy : compare.busy}
+          focus={isSingle ? null : compare.focus?.box ?? null}
           onChoose={() => choose(null)}
           onFiles={files}
           onPoint={(x, y) => (isSingle ? single.removeAt(x, y) : compare.gradeAt(x, y))}
@@ -166,6 +170,7 @@ export default function App() {
           {!isSingle && result && damageCounts && (
             <>
               <DamagePanel counts={damageCounts} view={compare.view} change={result.change} worthChecking={result.worth_checking ?? 0} alignment={result.alignment ?? null} />
+              <RankedPanel entries={compare.ranked} focus={compare.focus} onPick={compare.pickBuilding} />
               <GradePanel
                 level={compare.gradeLevel}
                 onLevel={compare.chooseGrade}

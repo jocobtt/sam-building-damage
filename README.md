@@ -37,7 +37,9 @@ All on data the models never trained on; details, ranges and caveats in [docs/ev
 | New disasters | On nine disasters it had not trained on, the first classifier's macro-F1 fell 0.64 → 0.51. A better recipe on the same ten disasters barely helped. |
 | Outside xBD | Hurricane Ida, 87 pairs labelled by other people: the finder does better than on xBD (**0.85** of buildings found), and the damage grades are worth nothing over always answering "no damage" (0.600 against 0.594). Houses under blue tarps are mostly called undamaged. |
 | Labels from the new event | 200 graded buildings from Hurricane Delta lifted damage ranking there from 0.81 to 0.87 AUROC. Trained twice more from other seeds, the gain averaged **+0.037**, under the 0.05 set beforehand, so it was not tried on Ida. |
-| Satellite pretraining | A frozen aerial backbone (Satlas) beat a frozen ImageNet one by 0.018 AUROC on eight unseen disasters, under the 0.03 set beforehand. DINOv2 gained nothing. |
+| Satellite pretraining | A frozen aerial backbone (Satlas) beat a frozen ImageNet one by 0.018 AUROC on eight unseen disasters, under the 0.03 set beforehand. DINOv2 and DINOv3's much larger satellite version gained nothing. |
+| Averaging three trainings | It ranked damage better on two unseen hurricanes (**+0.012** AUROC), but called up to 2 points fewer damaged buildings damaged, over the 1 point allowed beforehand, so it is not served. |
+| Where to look first | The page lists an image's buildings by chance of damage. Seeing 80% of the damage took **54%** and **62%** of the list on two unseen hurricanes, against 75% and 80% in no order. |
 | What it reads | In floods the damage classifier reads the **water around** a building, not the building (AUROC 0.57 on the building alone, 0.93 on the surroundings). A second, roofs-and-walls classifier was built from that and is better on wind damage: +0.15 accuracy on three tornadoes neither had seen (95% +0.10 to +0.20). |
 | Feedback loop | Run end to end with a **simulated** reviewer: both retrains were refused by their gates, as they should have been. A pass with real human corrections has not been done. |
 
