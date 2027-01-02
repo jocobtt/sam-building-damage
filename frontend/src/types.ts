@@ -77,8 +77,17 @@ export interface Building {
   box: Box;
   level: number; // the grade shown, hand fixes included
   rank: number; // 1: the one most likely to be damaged
+  group: number; // its entry in the list; overlapping outlines, probably of one building, share one
   worth_checking: boolean;
   by_hand: boolean; // a person set its grade
+}
+
+/** One line of the list of where to look first. */
+export interface Entry {
+  group: number;
+  box: Box; // around every outline in it
+  outlines: number;
+  shown: Building; // whose grade the line shows
 }
 
 /** POST /api/compare, and the part of every grade answer that changes. */

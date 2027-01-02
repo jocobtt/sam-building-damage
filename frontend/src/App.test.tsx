@@ -247,9 +247,9 @@ describe("before and after", () => {
   });
 
   const BUILDINGS = [
-    { box: [10, 10, 40, 40], level: 0, rank: 3, worth_checking: false, by_hand: false },
-    { box: [60, 60, 70, 70], level: 1, rank: 1, worth_checking: false, by_hand: false },
-    { box: [120, 120, 150, 150], level: 0, rank: 2, worth_checking: true, by_hand: false },
+    { box: [10, 10, 40, 40], level: 0, rank: 3, group: 3, worth_checking: false, by_hand: false },
+    { box: [60, 60, 70, 70], level: 1, rank: 1, group: 1, worth_checking: false, by_hand: false },
+    { box: [120, 120, 150, 150], level: 0, rank: 2, group: 2, worth_checking: true, by_hand: false },
   ];
   const rows = () => screen.getAllByRole("listitem").map((r) => r.textContent);
 
@@ -269,6 +269,28 @@ describe("before and after", () => {
     fireEvent.keyUp(document.activeElement!, { code: "Space" });
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("focus")).not.toBeInTheDocument();
+  });
+
+  it("gives overlapping outlines one line, zooms to all of them, and shows the grade a person set", async () => {
+    const pieces = [
+      { box: [60, 60, 100, 80], level: 0, rank: 3, group: 1, worth_checking: false, by_hand: false },
+      { box: [50, 60, 80, 90], level: 2, rank: 1, group: 1, worth_checking: false, by_hand: false },
+      { box: [10, 10, 20, 20], level: 1, rank: 2, group: 2, worth_checking: false, by_hand: false },
+    ];
+    serveCompare({
+      "POST /api/compare": () => json({ ...RESULT, buildings: pieces }),
+      "POST /api/compare/cmp1/relabel": () => json({ ...RESULT, hit: true, level: 3, predicted: 0, corrected: 1, can_undo: true, buildings: pieces.map((b) => (b.rank === 3 ? { ...b, level: 3, by_hand: true } : b)) }),
+    });
+    await openPair();
+    expect(rows()).toEqual(["1Major2 outlines", "2Minor"]);
+    await userEvent.click(screen.getByRole("button", { name: /^1\s*Major/ }));
+    const outline = screen.getByTestId("focus").querySelector("rect")!;
+    expect(["x", "y", "width", "height"].map((k) => outline.getAttribute(k))).toEqual(["47", "57", "56", "36"]);
+    await userEvent.click(screen.getByRole("button", { name: "Destroyed" }));
+    fireEvent.pointerDown(screen.getByTestId("draw-layer"), { clientX: 90, clientY: 70, button: 0, pointerId: 1 });
+    await screen.findByText("1 regraded");
+    expect(rows()[0]).toBe("1Destroyedset by hand, 2 outlines");
+    expect(screen.getByTestId("focus")).toBeInTheDocument();
   });
 
   it("keeps the order and the zoom when a building is regraded, and grades the one clicked while zoomed", async () => {

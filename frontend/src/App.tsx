@@ -170,7 +170,7 @@ export default function App() {
           {!isSingle && result && damageCounts && (
             <>
               <DamagePanel counts={damageCounts} view={compare.view} change={result.change} worthChecking={result.worth_checking ?? 0} alignment={result.alignment ?? null} />
-              <RankedPanel buildings={compare.ranked} focus={compare.focus} onPick={compare.pickBuilding} />
+              <RankedPanel entries={compare.ranked} focus={compare.focus} onPick={compare.pickBuilding} />
               <GradePanel
                 level={compare.gradeLevel}
                 onLevel={compare.chooseGrade}

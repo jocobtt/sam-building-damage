@@ -468,7 +468,22 @@ These images have 6 or 7 labelled buildings in the middle case, so a list of hun
 
 *What I kept:* ranking and flagging are two products. An average can be right for a list that says where to look first, and still fail as a grader.
 
-## 17. Smaller lessons
+## 17. One outline in twelve is a second copy
+
+Zooming in on the list showed a building outlined as a whole and again in two pieces. Copies are dropped only when their boxes are alike, and a piece is not like the whole. How common is it?
+(`experiments/count_duplicates.py`, the 104 validation images with labels, 6,459 outlines. An outline is *inside* another if at least half of it lies in a larger one.)
+
+- **Two images in three have at least one, and 8.1% of all outlines are extras**: part of an overlap, and matched to no labelled building. In crowded Mexico City it is 15.1%, in Hurricane Florence's images 4.3%.
+- **Neither size is the safe one to drop.** Of 573 overlaps the larger outline alone is right in 45%, the smaller alone in 33%, neither in 18%, and both in 5%.
+- **Clicks mostly survive.** A click in the middle of a building picks another outline for 1.9% of them.
+
+**So they are grouped, not dropped.** Keeping only the surer of two overlapping outlines removed 453, and 122 right ones with them; raising the confidence until as many are left did about as well (F1 0.751 against 0.748, difference -0.001 to +0.007).
+On the page, overlapping outlines now share one line of the list (`change.groups`): 5,893 lines for 6,459 outlines. The price: 1.3% of the lines hold more than one real building, so the page says how many outlines a line has and that they can be neighbours.
+The damage counts and the GeoJSON still have every outline.
+
+*What I kept:* look at the output as its user would. The scores had counted these as ordinary false alarms all along, and only the picture showed what they were.
+
+## 18. Smaller lessons
 
 - **Memory is a deliverable.** The in-cluster app was OOM-killed at 3 and 4 GiB limits on an 8 GB VM. Measured peak for a 1024 px analysis is 3.7 GiB; the
   limit is 6 GiB on a 12 GB VM, and two concurrent analyses peaked at 2.9 GiB. A ResNet-50 run stalled twice with the memory swapped out before a smaller batch
@@ -508,6 +523,7 @@ uv run python -m experiments.adapt_to_event --finetune    # section 14; about 25
 uv run python -m experiments.adapt_to_event --repeats     # about 6 minutes; first train configs/damage-xbd-events-repeat1.yaml and -repeat2.yaml
 uv run --with "torch==2.15.0" --with torchvision python -m experiments.compare_backbones   # section 15; needs Satlas, DINOv2 and DINOv3 (access on request) in the Hugging Face cache
 uv run python -m experiments.average_trainings           # section 16; about 2 minutes, needs section 14's tiles and trainings
+uv run python -m experiments.count_duplicates            # section 17; about 11 minutes the first time, seconds after
 ```
 
 Sections 3 to 7 were measured before the windows overlapped, and sections 3 to 9 with one look, so rerunning them now gives slightly better figures than those printed.

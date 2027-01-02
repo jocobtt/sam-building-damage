@@ -193,3 +193,17 @@ def test_buildings_are_ranked_by_their_chance_of_any_damage_and_a_regrade_keeps_
 
 def test_nothing_to_rank_is_no_error():
     assert assess.assess(analysis(), analysis(), 0.5, FakeClassifier(), lambda a, t: []).ranks.tolist() == []
+
+
+def test_overlapping_outlines_share_a_place_in_the_list_that_a_regrade_does_not_move(monkeypatch):
+    before = [square(0, 0), square(40, 0, 30), square(42, 2, 12)]  # the last lies inside the one before it
+    proba = np.array([[0.5, 0.5, 0, 0], [0.9, 0.1, 0, 0], [0.2, 0.8, 0, 0]])
+    monkeypatch.setattr("sam_plat.damage.predict_proba", lambda model, crops: proba)
+    monkeypatch.setattr("sam_plat.damage.crop_pair", lambda b, a, box, crop, **kw: np.zeros((2, 16, 16, 3), dtype=np.uint8))
+    first, second = analysis(), analysis()
+    result = assess.assess(first, second, 0.5, FakeClassifier(), lambda a, t: before if a is first else [square(95, 55)])
+    assert result.groups.tolist() == [2, 1, 1] and result.ranks.tolist() == [2, 3, 1]
+    result.corrections.set(before[2].box, 0)
+    assert [b["group"] for b in result.buildings()] == [2, 1, 1]
+    assert [f["properties"]["group"] for f in result.geojson()["features"]] == [2, 1, 1, None]
+    assert sum(result.counts()["levels"].values()) == 3  # every outline is still counted

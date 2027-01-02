@@ -7,6 +7,7 @@ after image are reported as added.
 """
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -95,6 +96,15 @@ class Assessment:
             out[np.argsort(self.proba[:, 0], kind="stable")] = np.arange(1, len(out) + 1)
         return out
 
+    @cached_property
+    def groups(self) -> np.ndarray:
+        """The list entry each building belongs to, 1 first. Overlapping outlines, probably of one building, share an entry, which comes
+        where the one most likely to be damaged puts it."""
+        out, ranks = np.zeros(len(self.before), dtype=int), self.ranks
+        for number, members in enumerate(sorted(change.groups(self.before), key=lambda g: ranks[g].min()), 1):
+            out[members] = number
+        return out
+
     @property
     def structural_levels(self) -> np.ndarray:
         """What the building-only classifier said about roofs and walls (never corrected by hand: the fixes are for the overall grade)."""
@@ -142,9 +152,11 @@ class Assessment:
             {
                 "box": [int(v) for v in item.box], "level": int(level), "name": damage.LEVELS[level],
                 "predicted": int(guess), "probabilities": [round(float(p), 3) for p in probs], "worth_checking": bool(check), "change": status,
-                "rank": int(rank), "by_hand": item.box in self.corrections.levels,
+                "rank": int(rank), "group": int(group), "by_hand": item.box in self.corrections.levels,
             }
-            for item, level, guess, probs, check, status, rank in zip(self.before, self.levels, self.predicted, self.proba, self.worth_checking, self.status, self.ranks)
+            for item, level, guess, probs, check, status, rank, group in zip(
+                self.before, self.levels, self.predicted, self.proba, self.worth_checking, self.status, self.ranks, self.groups
+            )
         ]  # fmt: skip
         if self.structural is not None:
             for entry, level, probs in zip(out, self.structural_levels, self.structural):
@@ -181,9 +193,9 @@ class Assessment:
     def geojson(self) -> Dict[str, Any]:
         items = self.before + [self.after[j] for j in self.comparison.added]
         extra = [
-            {"damage": damage.LEVELS[level], "damage_level": int(level), "change": status, "corrected": bool(level != guess), "worth_checking": bool(check), "rank": int(rank)}
-            for level, guess, check, status, rank in zip(self.levels, self.predicted, self.worth_checking, self.status, self.ranks)
-        ] + [{"damage": None, "damage_level": None, "change": "added", "worth_checking": False, "rank": None} for _ in self.comparison.added]  # fmt: skip
+            {"damage": damage.LEVELS[level], "damage_level": int(level), "change": status, "corrected": bool(level != guess), "worth_checking": bool(check), "rank": int(rank), "group": int(group)}
+            for level, guess, check, status, rank, group in zip(self.levels, self.predicted, self.worth_checking, self.status, self.ranks, self.groups)
+        ] + [{"damage": None, "damage_level": None, "change": "added", "worth_checking": False, "rank": None, "group": None} for _ in self.comparison.added]  # fmt: skip
         if self.structural is not None:
             for entry, level in zip(extra, self.structural_levels):
                 entry.update(structural_damage=damage.LEVELS[level], structural_level=int(level))

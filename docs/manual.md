@@ -617,7 +617,8 @@ lowers scores, so the app starts from 0.04 less than the confidence stored with 
 [evaluation.md](evaluation.md), section 10.
 
 **Where to look first.** The before/after mode lists every building, the ones the classifier thinks most likely to be damaged first (by the chance of any damage, so a sure "minor" comes before an unsure "destroyed"). Click one to zoom in on it; click it again
-or press Escape to zoom out. Grading by hand works while zoomed and does not reorder the list. The GeoJSON carries `rank`. The list follows the overall grade, so the roofs-and-walls view has none, and in floods it ranks by the water nearby. On two
+or press Escape to zoom out. Grading by hand works while zoomed and does not reorder the list. Outlines that overlap by at least half of the smaller one share a line, because they are usually one building drawn more than once
+(section 17); regrading still changes only the outline under the click, and the counts include them all. In the GeoJSON, `group` is the line's number and `rank` the place of each outline by itself. The list follows the overall grade, so the roofs-and-walls view has none, and in floods it ranks by the water nearby. On two
 unseen hurricanes, seeing 80% of an image's damage took 54% and 62% of its list, against 75% and 80% in no order ([evaluation.md](evaluation.md), section 16): it saves work, and stopping early misses damage.
 
 As with the windows above, detections differ slightly for every finder: run `make promote-models` before deploying a new app image, and expect a one-off shift in the drift report.

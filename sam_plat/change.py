@@ -14,7 +14,7 @@ shift of a few pixels between dates is tolerated, a different viewing angle is n
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -22,6 +22,7 @@ from sam_plat.segment import Instance
 
 SAME = 0.5
 PARTIAL = 0.2
+INSIDE = 0.5  # an outline with this share of itself in a larger one of the same image is probably of the same building
 
 
 def intersection(a: Instance, b: Instance) -> int:
@@ -32,6 +33,43 @@ def intersection(a: Instance, b: Instance) -> int:
     if x0 >= x1 or y0 >= y1:
         return 0
     return int((a.mask[y0 - ay0 : y1 - ay0, x0 - ax0 : x1 - ax0] & b.mask[y0 - by0 : y1 - by0, x0 - bx0 : x1 - bx0]).sum())
+
+
+def nested(found: Sequence[Instance], least: float = INSIDE) -> List[Tuple[int, int]]:
+    """(smaller, larger) for every outline of one image with at least `least` of itself in a larger one."""
+    if not found:
+        return []
+    boxes, areas, out = np.array([i.box for i in found]), np.array([i.area for i in found]), []
+    for i in range(len(found) - 1):
+        rest = boxes[i + 1 :]
+        sides = np.minimum(boxes[i, 2:], rest[:, 2:]) - np.maximum(boxes[i, :2], rest[:, :2])
+        room = np.prod(np.clip(sides, 0, None), axis=1)  # what the masks share is at most what their boxes do
+        for j in np.flatnonzero(room >= least * np.minimum(areas[i], areas[i + 1 :])) + i + 1:
+            small, large = (i, int(j)) if areas[i] <= areas[j] else (int(j), i)
+            if intersection(found[i], found[j]) >= least * areas[small]:
+                out.append((small, large))
+    return out
+
+
+def groups(found: Sequence[Instance], least: float = INSIDE) -> List[List[int]]:
+    """The outlines of one image, with those that are `nested` together: each group is probably one building, drawn whole and in pieces.
+
+    Nothing is dropped, because neither the whole nor the pieces are reliably the right ones (docs/evaluation.md, section 17).
+    """
+    first = list(range(len(found)))
+
+    def root(i: int) -> int:
+        while first[i] != i:
+            i = first[i]
+        return i
+
+    for a, b in nested(found, least):
+        low, high = sorted((root(a), root(b)))
+        first[high] = low
+    out: Dict[int, List[int]] = {}
+    for i in range(len(found)):
+        out.setdefault(root(i), []).append(i)
+    return list(out.values())
 
 
 def overlap_matrix(first: List[Instance], second: List[Instance]) -> np.ndarray:
